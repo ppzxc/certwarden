@@ -52,6 +52,11 @@ jobs:
       - name: etcd checksum gate
         run: sh tests/etcd_checksum_gate.sh
 
+      - name: Leader claim
+        run: |
+          git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core
+          .cache/bats-core/bin/bats tests/lock_claim.bats
+
   image:
     name: image
     runs-on: ubuntu-24.04

@@ -24,3 +24,8 @@ _cw_lock_release() {
   _cw_lock_plugin || return $?
   cw_lock_release "$@"
 }
+
+_cw_lock_hold() {
+  _cw_lock_plugin || return $?
+  cw_lock_hold "$@"
+}
