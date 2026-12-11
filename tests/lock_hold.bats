@@ -94,12 +94,7 @@ _cw_test_decoded() {
 
 @test "dead keepalive: hold is 2, release is 0, and the key has no value" {
   status=0
-  t0=$(date +%s%N)
   cw_lock_acquire || status=$?
-  t1=$(date +%s%N)
-  alive=0
-  kill -0 "$_cw_etcd_keepalive_pid" 2>/dev/null && alive=1
-  printf 'DEBUG acquire status=%s pid=%s alive=%s ms=%s\n' "$status" "${_cw_etcd_keepalive_pid:-}" "$alive" "$(( (t1 - t0) / 1000000 ))" >&2
   [ "$status" -eq 0 ]
 
   kill "$_cw_etcd_keepalive_pid"
@@ -107,16 +102,7 @@ _cw_test_decoded() {
   hold=0
   cw_lock_hold || hold=$?
   release=0
-  t2=$(date +%s%N)
   cw_lock_release || release=$?
-  t3=$(date +%s%N)
-  printf 'DEBUG hold=%s release=%s release_ms=%s rc=%s succeeded=%s revoke_rc=%s out=%s revoke_out=%s\n' \
-    "$hold" "$release" "$(( (t3 - t2) / 1000000 ))" "${_cw_etcd_rc:-}" "${_cw_etcd_succeeded-unset}" \
-    "${_cw_etcd_revoke_rc:-}" "${_cw_etcd_out:-}" "${_cw_etcd_revoke_out:-}" >&2
-  if [ "$release" -ne 0 ]; then
-    printf 'DEBUG etcd log:\n' >&2
-    cat "$CW_ETCD_DATA/etcd.log" >&2 || true
-  fi
   [ "$hold" -eq 2 ]
   [ "$release" -eq 0 ]
 
