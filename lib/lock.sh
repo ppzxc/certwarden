@@ -11,6 +11,10 @@ _cw_lock_plugin() {
     _cw_err "CERTWARDEN_ROOT is not set"
     return 2
   fi
+  if [ ! -f "$CERTWARDEN_ROOT/plugins/lock/${_cw_backend}.sh" ]; then
+    _cw_err "lock plugin not found"
+    return 2
+  fi
   # shellcheck disable=SC1090
   . "$CERTWARDEN_ROOT/plugins/lock/${_cw_backend}.sh"
 }

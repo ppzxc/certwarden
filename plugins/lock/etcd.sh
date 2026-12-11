@@ -7,6 +7,16 @@ _cw_etcd_key_from_env() {
   fi
 }
 
+_cw_etcd_reject_key() {
+  _cw_etcd_key=$(_cw_etcd_key_from_env)
+  case "$_cw_etcd_key" in
+    /apisix | /apisix/*)
+      return 2
+      ;;
+  esac
+  return 0
+}
+
 _cw_etcd_q() {
   _cw_etcd_q_out=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
   printf '"%s"' "$_cw_etcd_q_out"
@@ -61,6 +71,7 @@ cw_lock_acquire() {
   if [ -z "${ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
+  _cw_etcd_reject_key || return $?
 
   _cw_etcd_key=$(_cw_etcd_key_from_env)
   host=$(uname -n | tr -c 'A-Za-z0-9._-' '_')
@@ -125,6 +136,7 @@ cw_lock_release() {
   if [ -z "${ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
+  _cw_etcd_reject_key || return $?
 
   _cw_etcd_key=$(_cw_etcd_key_from_env)
   _cw_etcd_key_q=$(_cw_etcd_q "$_cw_etcd_key")
@@ -183,6 +195,7 @@ cw_lock_hold() {
   if [ -z "${ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
+  _cw_etcd_reject_key || return $?
   if [ -z "${_cw_etcd_keepalive_pid:-}" ]; then
     return 2
   fi
