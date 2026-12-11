@@ -12,19 +12,19 @@ RUN apk add --no-cache \
   tar \
   tzdata
 
+COPY scripts/verify-etcd-archive.sh /tmp/verify-etcd-archive.sh
 COPY third_party/etcd/v3.7.4/SHA256SUMS /tmp/SHA256SUMS
 RUN set -eu; \
+  set -o pipefail; \
   arch="${TARGETARCH:?TARGETARCH is required}"; \
   name="etcd-${ETCD_VERSION}-linux-${arch}.tar.gz"; \
   cd /tmp; \
   curl -fsSL -o "${name}" "https://github.com/etcd-io/etcd/releases/download/${ETCD_VERSION}/${name}"; \
-  line=$(grep " ${name}\$" SHA256SUMS) || exit 1; \
-  [ -n "$line" ] || exit 1; \
-  printf '%s\n' "$line" | sha256sum -c -; \
+  sh /tmp/verify-etcd-archive.sh /tmp/SHA256SUMS "/tmp/${name}"; \
   tar -xzf "${name}"; \
   mv "/tmp/etcd-${ETCD_VERSION}-linux-${arch}/etcdctl" /usr/local/bin/etcdctl; \
   chmod 755 /usr/local/bin/etcdctl; \
-  rm -rf "/tmp/${name}" "/tmp/etcd-${ETCD_VERSION}-linux-${arch}" /tmp/SHA256SUMS
+  rm -rf "/tmp/${name}" "/tmp/etcd-${ETCD_VERSION}-linux-${arch}" /tmp/SHA256SUMS /tmp/verify-etcd-archive.sh
 
 COPY third_party/acme.sh /tmp/acme.sh-src
 ENV AUTO_UPGRADE=0 \
