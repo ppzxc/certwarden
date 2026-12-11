@@ -2,7 +2,11 @@
 # Verify one etcd release archive against an upstream SHA256SUMS file.
 # A missing filename or a hash mismatch exits non-zero before install.
 set -eu
-set -o pipefail
+# pipefail is not POSIX. Alpine ash turns it on. dash rejects it, and the
+# checksum pipeline still fails there because sha256sum is the last command.
+if (set -o pipefail) 2> /dev/null; then
+  set -o pipefail
+fi
 
 sums=${1:?SHA256SUMS path required}
 archive=${2:?archive path required}
