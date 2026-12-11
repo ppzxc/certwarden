@@ -1,0 +1,26 @@
+#!/bin/sh
+_cw_lock_plugin() {
+  _cw_backend=${LOCK_BACKEND:-etcd}
+  case "$_cw_backend" in
+    *[!a-z0-9_]*)
+      _cw_err "invalid LOCK_BACKEND"
+      return 2
+      ;;
+  esac
+  if [ -z "${CERTWARDEN_ROOT:-}" ]; then
+    _cw_err "CERTWARDEN_ROOT is not set"
+    return 2
+  fi
+  # shellcheck disable=SC1090
+  . "$CERTWARDEN_ROOT/plugins/lock/${_cw_backend}.sh"
+}
+
+_cw_lock_acquire() {
+  _cw_lock_plugin || return $?
+  cw_lock_acquire "$@"
+}
+
+_cw_lock_release() {
+  _cw_lock_plugin || return $?
+  cw_lock_release "$@"
+}

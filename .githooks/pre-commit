@@ -1,0 +1,13 @@
+#!/bin/sh
+# Lint first-party shell and the Dockerfile before a commit.
+# A checkout that does not have the lint script yet, such as main
+# before this hook landed, commits without it.
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+if [ ! -x "$root/scripts/lint.sh" ]; then
+  exit 0
+fi
+
+cd "$root"
+exec "$root/scripts/lint.sh"

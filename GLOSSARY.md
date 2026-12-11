@@ -1,0 +1,37 @@
+# Certwarden
+
+여러 **Node**가 인증서 한 장을 하나의 **SSL resource**에 맞춰 두기 위한 경계.
+
+## Language
+
+**Certwarden**:
+**Domain set** 하나를 담은 **Certificate**를, 한 **Cycle**의 **Leader**만 발급하고 **SSL resource**에 반영하게 하는 도구.
+_Avoid_: certbridge, 봇, 에이전트
+
+**Node**:
+**Certwarden**이 APISIX와 함께 동작하는 머신 한 대.
+_Avoid_: 서버, 인스턴스, 컨테이너
+
+**Cycle**:
+**Node** 하나가 **Leader**가 되기를 시도하고, 되면 **Certificate**를 **SSL resource**에 맞추는 한 번의 실행.
+_Avoid_: 잡, 크론, 런
+
+**Leader**:
+그 **Cycle**에서 **Certificate**를 바꿀 독점권을 가진 **Node**.
+_Avoid_: 마스터, primary
+
+**Domain set**:
+**Certificate** 한 장에 들어가는 이름 전체.
+_Avoid_: SAN, 도메인 목록을 인증서 여러 장으로 세는 말
+
+**Certificate**:
+**Domain set** 전체를 담아 발급된 인증서 한 장.
+_Avoid_: 체인, 키, SSL
+
+**SSL resource**:
+그 **Certificate**를 서빙하는 APISIX 객체 하나.
+_Avoid_: 사이트, 라우트, 인증서
+
+**Renewal threshold**:
+**Certificate**의 남은 수명이 이 값 이하일 때 그 **Certificate**를 갱신 대상으로 보는 기준.
+_Avoid_: 만료일
