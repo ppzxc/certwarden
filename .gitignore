@@ -1,0 +1,31 @@
+# Secrets and local config. Examples stay tracked.
+.env
+.env.*
+!.env.example
+*.local
+
+# Issuance state and key material produced by a cycle.
+/state/
+.acme.sh/
+*.pem
+*.key
+*.crt
+*.csr
+
+# etcd release downloads. The upstream SHA256SUMS file stays tracked.
+third_party/etcd/**/etcd
+third_party/etcd/**/etcdctl
+third_party/etcd/**/etcdutl
+third_party/etcd/**/*.tar.gz
+third_party/etcd/**/*.zip
+
+# Local test and editor debris.
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo
+.idea/
+.vscode/

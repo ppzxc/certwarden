@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+CERTWARDEN_ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+export CERTWARDEN_ROOT
+
+# shellcheck disable=SC1091
+. "$CERTWARDEN_ROOT/lib/common.sh"
+# shellcheck disable=SC1091
+. "$CERTWARDEN_ROOT/lib/lock.sh"
+# shellcheck disable=SC1091
+. "$CERTWARDEN_ROOT/lib/acme.sh"
+
+if [ "$#" -ne 1 ] || [ "$1" != "run-cycle" ]; then
+  _cw_err "usage: certwarden run-cycle"
+  exit 1
+fi
+
+_cw_die "run-cycle is not implemented"
