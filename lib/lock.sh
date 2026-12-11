@@ -1,3 +1,4 @@
+#!/bin/sh
 _cw_lock_plugin() {
   _cw_backend=${LOCK_BACKEND:-etcd}
   case "$_cw_backend" in

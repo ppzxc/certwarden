@@ -18,10 +18,9 @@ RUN set -eu; \
   set -o pipefail; \
   arch="${TARGETARCH:?TARGETARCH is required}"; \
   name="etcd-${ETCD_VERSION}-linux-${arch}.tar.gz"; \
-  cd /tmp; \
-  curl -fsSL -o "${name}" "https://github.com/etcd-io/etcd/releases/download/${ETCD_VERSION}/${name}"; \
+  curl -fsSL -o "/tmp/${name}" "https://github.com/etcd-io/etcd/releases/download/${ETCD_VERSION}/${name}"; \
   sh /tmp/verify-etcd-archive.sh /tmp/SHA256SUMS "/tmp/${name}"; \
-  tar -xzf "${name}"; \
+  tar -xzf "/tmp/${name}" -C /tmp; \
   mv "/tmp/etcd-${ETCD_VERSION}-linux-${arch}/etcdctl" /usr/local/bin/etcdctl; \
   chmod 755 /usr/local/bin/etcdctl; \
   rm -rf "/tmp/${name}" "/tmp/etcd-${ETCD_VERSION}-linux-${arch}" /tmp/SHA256SUMS /tmp/verify-etcd-archive.sh
@@ -30,6 +29,7 @@ COPY third_party/acme.sh /tmp/acme.sh-src
 ENV AUTO_UPGRADE=0 \
   LE_WORKING_DIR=/usr/lib/acme.sh \
   LE_CONFIG_HOME=/var/lib/certwarden/acme
+# hadolint ignore=DL3003
 RUN set -eu; \
   cd /tmp/acme.sh-src; \
   ./acme.sh --install --nocron --noprofile \

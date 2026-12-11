@@ -19,6 +19,9 @@ third_party/etcd/**/etcdutl
 third_party/etcd/**/*.tar.gz
 third_party/etcd/**/*.zip
 
+# Pinned lint binaries downloaded by scripts/ensure-lint-tools.sh.
+.cache/
+
 # Local test and editor debris.
 *.log
 *.tmp

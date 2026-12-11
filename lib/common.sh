@@ -1,3 +1,4 @@
+#!/bin/sh
 _cw_log() {
   printf '%s\n' "$*"
 }

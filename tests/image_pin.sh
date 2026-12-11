@@ -3,7 +3,7 @@
 # Expected version strings come from the signed 3.1.8 tag and the etcd v3.7.4 release.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 fail() {

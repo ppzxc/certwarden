@@ -1,3 +1,4 @@
+#!/bin/sh
 cw_deploy_get_expiry_epoch() {
   _cw_err "apisix expiry lookup is not implemented"
   return 2

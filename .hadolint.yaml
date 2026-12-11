@@ -1,0 +1,4 @@
+ignored:
+  # alpine:3.23 is the package set. Pinning each apk name to a
+  # mirror version rots when that build disappears.
+  - DL3018
