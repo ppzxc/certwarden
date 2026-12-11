@@ -27,7 +27,7 @@ decision-makers: ppzxc
 
 Chosen option: "Pebble과 challtestsrv를 쓰는 Docker 하네스", because Pebble은 Let's Encrypt의 ACME 테스트 CA이고 인증서 수명을 1시간으로 줄일 수 있어, 기본 **Renewal threshold** 30일보다 짧아 발급 직후의 다음 **Cycle**이 갱신하기 때문이다.
 
-하네스는 브리지 네트워크에 Pebble, challtestsrv, etcd, APISIX, **Certwarden**을 둔다. DNS-01 응답은 challtestsrv 관리 API로 넣는다. Cloudflare 훅은 호출하지 않는다. 테스트는 두 번째 **Cycle** 뒤 **SSL resource**의 체인이 바뀌었는지 본다. Let's Encrypt 스테이징 발급은 토큰과 도메인이 있는 수동 실행으로 남긴다. 루트 `docker-compose.yml`은 **Node** 한 대이고 `network_mode: host`이다. 하네스 파일은 그 파일과 별도다.
+하네스는 브리지 네트워크에 Pebble, challtestsrv, etcd, APISIX, **Certwarden**을 둔다. DNS-01 응답은 challtestsrv 관리 API로 넣는다. Cloudflare 훅은 호출하지 않는다. 테스트는 두 번째 **Cycle** 뒤 **SSL resource**가 서빙하는 **Certificate**가 바뀌었는지 본다. Let's Encrypt 스테이징 발급은 토큰과 도메인이 있는 수동 실행으로 남긴다. 루트 `docker-compose.yml`은 **Node** 한 대이고 `network_mode: host`이다. 하네스 파일은 그 파일과 별도다.
 
 ### Consequences
 
@@ -37,7 +37,7 @@ Chosen option: "Pebble과 challtestsrv를 쓰는 Docker 하네스", because Pebb
 
 ### Confirmation
 
-* E2E가 첫 **Cycle**의 발급과 다음 **Cycle**의 갱신 뒤 **SSL resource** 체인 변경을 단언한다.
+* E2E가 첫 **Cycle**의 발급과 다음 **Cycle**의 갱신 뒤 **SSL resource**가 서빙하는 **Certificate**가 바뀌었는지 단언한다.
 * bats 테스트에 ACME 호출이 없다.
 * 루트 `docker-compose.yml`은 노드 한 대의 host 네트워크 템플릿이고, 3노드를 한 파일로 띄우지 않는다.
 

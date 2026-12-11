@@ -23,7 +23,3 @@ _cw_lock_release() {
   _cw_lock_plugin || return $?
   cw_lock_release "$@"
 }
-
-case "${0##*/}" in
-  lock.sh) exit 0 ;;
-esac

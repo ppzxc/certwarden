@@ -18,7 +18,9 @@ RUN set -eu; \
   name="etcd-${ETCD_VERSION}-linux-${arch}.tar.gz"; \
   cd /tmp; \
   curl -fsSL -o "${name}" "https://github.com/etcd-io/etcd/releases/download/${ETCD_VERSION}/${name}"; \
-  grep " ${name}\$" SHA256SUMS | sha256sum -c -; \
+  line=$(grep " ${name}\$" SHA256SUMS) || exit 1; \
+  [ -n "$line" ] || exit 1; \
+  printf '%s\n' "$line" | sha256sum -c -; \
   tar -xzf "${name}"; \
   mv "/tmp/etcd-${ETCD_VERSION}-linux-${arch}/etcdctl" /usr/local/bin/etcdctl; \
   chmod 755 /usr/local/bin/etcdctl; \

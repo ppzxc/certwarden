@@ -10,7 +10,3 @@ _cw_die() {
   _cw_err "$*"
   exit 1
 }
-
-case "${0##*/}" in
-  common.sh) exit 0 ;;
-esac
