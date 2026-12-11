@@ -185,6 +185,48 @@ PY
   [ "$elapsed" -lt 15000 ]
 }
 
+@test "hung txn: run-cycle exits 2 inside the outer limit" {
+  CW_STUB=$(mktemp -d)
+  cat > "$CW_STUB/etcdctl" << 'EOF'
+#!/bin/sh
+has_lease=0
+has_grant=0
+has_txn=0
+for arg in "$@"; do
+  case "$arg" in
+    *lease*) has_lease=1 ;;
+  esac
+  case "$arg" in
+    *grant*) has_grant=1 ;;
+  esac
+  case "$arg" in
+    *txn*) has_txn=1 ;;
+  esac
+done
+if [ "$has_lease" -eq 1 ] && [ "$has_grant" -eq 1 ]; then
+  printf '%s\n' '{"ID":1,"TTL":1200}'
+  exit 0
+fi
+if [ "$has_txn" -eq 1 ]; then
+  exec sleep 30
+fi
+exit 1
+EOF
+  chmod +x "$CW_STUB/etcdctl"
+
+  start=$(date +%s%N)
+  run timeout 15 env -u ETCD_LOCK_KEY ETCD_ENDPOINTS=http://127.0.0.1:9 PATH="$CW_STUB:$PATH" \
+    "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  end=$(date +%s%N)
+  elapsed=$(((end - start) / 1000000))
+  if [ "$status" -ne 2 ] || [ "$elapsed" -lt 4000 ] || [ "$elapsed" -ge 15000 ]; then
+    printf 'status=%s elapsed_ms=%s\n' "$status" "$elapsed" >&2
+  fi
+  [ "$status" -eq 2 ]
+  [ "$elapsed" -ge 4000 ]
+  [ "$elapsed" -lt 15000 ]
+}
+
 @test "usage errors exit 1" {
   run "$CERTWARDEN_ROOT/bin/certwarden"
   [ "$status" -eq 1 ]

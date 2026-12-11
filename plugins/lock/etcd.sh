@@ -25,7 +25,7 @@ _cw_etcd_q() {
 _cw_etcd_exec() {
   _cw_etcd_rc=0
   _cw_etcd_out=$(
-    etcdctl \
+    timeout 5s etcdctl \
       --endpoints="$ETCD_ENDPOINTS" \
       --dial-timeout=1s \
       --command-timeout=4s \
@@ -38,7 +38,7 @@ _cw_etcd_revoke_attempt() {
   if [ -z "${_cw_etcd_attempt_lease_hex:-}" ]; then
     return 0
   fi
-  etcdctl \
+  timeout 5s etcdctl \
     --endpoints="$ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
@@ -74,10 +74,9 @@ cw_lock_acquire() {
   _cw_etcd_reject_key || return $?
 
   _cw_etcd_key=$(_cw_etcd_key_from_env)
-  host=$(uname -n | tr -c 'A-Za-z0-9._-' '_')
-  start=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-  marker=$(printf '%s %s %s' "$host" "$$" "$start")
-  _cw_etcd_attempt_marker="$marker"
+  _cw_etcd_host=$(uname -n | tr -c 'A-Za-z0-9._-' '_')
+  _cw_etcd_start_id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  _cw_etcd_attempt_marker=$(printf '%s %s %s' "$_cw_etcd_host" "$$" "$_cw_etcd_start_id")
   _cw_etcd_attempt_lease_hex=
 
   _cw_etcd_exec lease grant 1200
@@ -100,7 +99,7 @@ cw_lock_acquire() {
       "$_cw_etcd_key" \
       "$_cw_etcd_marker_q" \
       "$_cw_etcd_attempt_lease_hex" |
-      etcdctl \
+      timeout 5s etcdctl \
         --endpoints="$ETCD_ENDPOINTS" \
         --dial-timeout=1s \
         --command-timeout=4s \
@@ -147,7 +146,7 @@ cw_lock_release() {
       "$_cw_etcd_key_q" \
       "$_cw_etcd_marker_q" \
       "$_cw_etcd_key" |
-      etcdctl \
+      timeout 5s etcdctl \
         --endpoints="$ETCD_ENDPOINTS" \
         --dial-timeout=1s \
         --command-timeout=4s \
@@ -159,7 +158,7 @@ cw_lock_release() {
 
   _cw_etcd_revoke_rc=0
   _cw_etcd_revoke_out=$(
-    etcdctl \
+    timeout 5s etcdctl \
       --endpoints="$ETCD_ENDPOINTS" \
       --dial-timeout=1s \
       --command-timeout=4s \

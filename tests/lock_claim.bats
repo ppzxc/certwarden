@@ -76,7 +76,7 @@ _cw_test_decoded() {
   printf '%s' "$b64" | base64 -d
 }
 
-@test "empty key: acquire stores this cycle marker on a 1200s lease" {
+@test "empty key: acquire stores this Cycle marker on a 1200s lease" {
   status=0
   cw_lock_acquire || status=$?
   [ "$status" -eq 0 ]
@@ -213,7 +213,7 @@ _cw_test_decoded() {
   [ "$found" -eq 0 ]
 }
 
-@test "occupied key: run-cycle exits 0 and leaves the marker bytes" {
+@test "점유 key: run-cycle exits 0 and leaves the marker bytes" {
   status=0
   cw_lock_acquire || status=$?
   [ "$status" -eq 0 ]
@@ -296,7 +296,7 @@ _cw_test_del() {
     --command-timeout=4s
 }
 
-@test "release keeps another cycle value and accepts a missing lease" {
+@test "release keeps another Cycle value and accepts a missing lease" {
   status=0
   cw_lock_acquire || status=$?
   [ "$status" -eq 0 ]
@@ -329,7 +329,7 @@ _cw_test_del() {
   [ "$status" -eq 0 ]
 }
 
-@test "acquire returns 1 when occupied and 2 when the txn result is unusable" {
+@test "acquire returns 1 when 점유 and 2 when the txn result is unusable" {
   stub=$(mktemp -d)
   log=$stub/log
   cat > "$stub/etcdctl" << 'EOF'
