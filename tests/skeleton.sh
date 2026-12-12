@@ -38,6 +38,7 @@ command -v _cw_lock_acquire > /dev/null || fail "_cw_lock_acquire is not defined
 command -v _cw_acme_issue > /dev/null || fail "_cw_acme_issue is not defined"
 command -v cw_lock_acquire > /dev/null || fail "cw_lock_acquire is not defined"
 command -v cw_lock_release > /dev/null || fail "cw_lock_release is not defined"
+command -v cw_lock_hold > /dev/null || fail "cw_lock_hold is not defined"
 command -v cw_deploy_get_expiry_epoch > /dev/null || fail "cw_deploy_get_expiry_epoch is not defined"
 command -v cw_deploy_apply > /dev/null || fail "cw_deploy_apply is not defined"
 
@@ -45,7 +46,22 @@ bin/certwarden > /tmp/certwarden-usage.out 2> /tmp/certwarden-usage.err && fail 
 [ "$status" -eq 1 ] || fail "certwarden without args exited $status"
 grep -q 'run-cycle' /tmp/certwarden-usage.err || fail "usage does not name run-cycle"
 
-bin/certwarden run-cycle > /tmp/certwarden-cycle.out 2> /tmp/certwarden-cycle.err && fail "run-cycle should not succeed yet" || status=$?
-[ "$status" -eq 1 ] || fail "run-cycle exited $status"
+# Unset endpoints must fail before any etcdctl exec. A dial would miss this bound.
+stubdir=$(mktemp -d)
+sentinel=$stubdir/called
+cat > "$stubdir/etcdctl" << EOF
+#!/bin/sh
+printf '%s\n' called > '$sentinel'
+exit 99
+EOF
+chmod +x "$stubdir/etcdctl"
+unset ETCD_ENDPOINTS
+status=0
+PATH="$stubdir:$PATH" timeout 1 bin/certwarden run-cycle > /tmp/certwarden-cycle.out 2> /tmp/certwarden-cycle.err || status=$?
+called=0
+[ ! -e "$sentinel" ] || called=1
+rm -rf "$stubdir"
+[ "$status" -eq 2 ] || fail "run-cycle without endpoints exited $status"
+[ "$called" -eq 0 ] || fail "run-cycle dialed etcdctl with endpoints unset"
 
 printf '%s\n' "skeleton ok"

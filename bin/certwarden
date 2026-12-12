@@ -11,9 +11,37 @@ export CERTWARDEN_ROOT
 # shellcheck disable=SC1091
 . "$CERTWARDEN_ROOT/lib/acme.sh"
 
+trap _cw_lock_exit_trap EXIT INT TERM
+
 if [ "$#" -ne 1 ] || [ "$1" != "run-cycle" ]; then
   _cw_err "usage: certwarden run-cycle"
   exit 1
 fi
 
-_cw_die "run-cycle is not implemented"
+status=0
+# shellcheck disable=SC2119
+_cw_lock_acquire || status=$?
+if [ "$status" -eq 1 ]; then
+  _cw_err "점유"
+  exit 0
+fi
+if [ "$status" -ne 0 ]; then
+  exit 2
+fi
+
+status=0
+# shellcheck disable=SC2119
+_cw_lock_hold || status=$?
+if [ "$status" -ne 0 ]; then
+  # shellcheck disable=SC2119
+  _cw_lock_release || true
+  exit 2
+fi
+
+status=0
+# shellcheck disable=SC2119
+_cw_lock_release || status=$?
+if [ "$status" -ne 0 ]; then
+  exit 2
+fi
+exit 0
