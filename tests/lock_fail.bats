@@ -73,6 +73,15 @@ _cw_stub_was_not_called() {
   done
 }
 
+@test "newline lock key: run-cycle exits 2 and does not exec etcdctl" {
+  _cw_stub_etcdctl
+  key=$(printf 'line1\nline2')
+  run env ETCD_ENDPOINTS=http://127.0.0.1:2379 ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
+    "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  [ "$status" -eq 2 ]
+  _cw_stub_was_not_called
+}
+
 @test "apisix-other lock key: run-cycle exits 0 and leaves the key empty" {
   cw_test_etcd_start 23792 23892
   export ETCD_LOCK_KEY=/apisix-other
@@ -182,6 +191,25 @@ EOF
   [ "$status" -eq 2 ]
   [ "$elapsed" -ge 4000 ]
   [ "$elapsed" -lt 5000 ]
+}
+
+@test "keepalive exits immediately: run-cycle exits 2 after release" {
+  CW_STUB=$(mktemp -d)
+  cat > "$CW_STUB/etcdctl" << 'EOF'
+#!/bin/sh
+case " $* " in
+  *' keep-alive '*) exit 0 ;;
+  *' grant '*) printf '%s\n' '{"ID":1,"TTL":1200}'; exit 0 ;;
+  *' txn '*) printf '%s\n' '{"succeeded":true}'; exit 0 ;;
+  *' revoke '*) exit 0 ;;
+esac
+exit 1
+EOF
+  chmod +x "$CW_STUB/etcdctl"
+
+  run env -u ETCD_LOCK_KEY ETCD_ENDPOINTS=http://127.0.0.1:9 PATH="$CW_STUB:$PATH" \
+    "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  [ "$status" -eq 2 ]
 }
 
 @test "usage errors exit 1" {

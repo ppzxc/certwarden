@@ -33,6 +33,10 @@ cw_test_etcd_start() {
 }
 
 cw_test_etcd_stop() {
+  if [ -n "${_cw_etcd_watchdog_pid:-}" ]; then
+    kill "$_cw_etcd_watchdog_pid" 2> /dev/null || true
+    wait "$_cw_etcd_watchdog_pid" 2> /dev/null || true
+  fi
   if [ -n "${_cw_etcd_keepalive_pid:-}" ]; then
     kill "$_cw_etcd_keepalive_pid" 2> /dev/null || true
     wait "$_cw_etcd_keepalive_pid" 2> /dev/null || true
@@ -67,4 +71,12 @@ _cw_test_decoded() {
   _cw_test_b64=$(_cw_etcd_value_b64 "$_cw_test_json")
   [ -n "$_cw_test_b64" ]
   printf '%s' "$_cw_test_b64" | base64 -d
+}
+
+_cw_test_lease_ttl() {
+  etcdctl lease timetolive "$1" \
+    --endpoints="$ETCD_ENDPOINTS" \
+    --dial-timeout=1s \
+    --command-timeout=4s |
+    sed -n 's/.*remaining(\([0-9][0-9]*\)s).*/\1/p'
 }

@@ -1,9 +1,17 @@
 #!/usr/bin/env bats
 
+bats_require_minimum_version 1.5.0
+
 setup() {
   unset ETCDCTL_ENDPOINTS
   unset ETCDCTL_DIAL_TIMEOUT
   unset ETCDCTL_COMMAND_TIMEOUT
+  unset ETCDCTL_USER
+  unset ETCDCTL_PASSWORD
+  unset ETCDCTL_CERT
+  unset ETCDCTL_KEY
+  unset ETCDCTL_CACERT
+  unset ETCDCTL_AUTH_JWT_TOKEN
   unset ETCD_LOCK_KEY
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
@@ -27,7 +35,19 @@ teardown() {
   cw_lock_acquire || status=$?
   [ "$status" -eq 0 ]
 
-  host=$(uname -n | tr -c 'A-Za-z0-9._-' '_')
+  host=$(uname -n | tr -d '\n' | tr -c 'A-Za-z0-9._-' '_')
+  case $host in
+    *_)
+      raw_host=$(uname -n)
+      case $raw_host in
+        *_) ;;
+        *)
+          printf 'host %s ends with _ but uname -n is %s\n' "$host" "$raw_host" >&2
+          return 1
+          ;;
+      esac
+      ;;
+  esac
   decoded=$(_cw_test_decoded /locks/certwarden)
   case $decoded in
     *'
@@ -159,14 +179,21 @@ teardown() {
   [ "$found" -eq 0 ]
 }
 
-@test "점유 key: run-cycle exits 0 and leaves the marker bytes" {
+@test "점유 key: run-cycle exits 0, logs 점유, and leaves the marker bytes" {
   status=0
   cw_lock_acquire || status=$?
   [ "$status" -eq 0 ]
   before=$(_cw_test_decoded /locks/certwarden)
 
-  run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  run --separate-stderr "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 0 ]
+  case $stderr in
+    *점유*) ;;
+    *)
+      printf 'stderr missing 점유: %s\n' "$stderr" >&2
+      return 1
+      ;;
+  esac
 
   after=$(_cw_test_decoded /locks/certwarden)
   [ "$after" = "$before" ]
@@ -298,6 +325,10 @@ case " $* " in
       fail)
         exit 1
         ;;
+      header)
+        printf '%s\n' '{"header":{"revision":"1"}}'
+        exit 0
+        ;;
       *)
         printf '%s\n' '{"succeeded":false}'
         exit 0
@@ -316,6 +347,16 @@ EOF
   : > "$log"
   status=0
   PATH="$stub:$PATH" CW_STUB_LOG="$log" CW_STUB_TXN=false cw_lock_acquire || status=$?
+  [ "$status" -eq 1 ]
+  if grep -q 'keep-alive' "$log"; then
+    printf 'keep-alive ran: %s\n' "$(cat "$log")" >&2
+    rm -rf "$stub"
+    return 1
+  fi
+
+  : > "$log"
+  status=0
+  PATH="$stub:$PATH" CW_STUB_LOG="$log" CW_STUB_TXN=header cw_lock_acquire || status=$?
   [ "$status" -eq 1 ]
   if grep -q 'keep-alive' "$log"; then
     printf 'keep-alive ran: %s\n' "$(cat "$log")" >&2
@@ -359,6 +400,62 @@ EOF
       return 1
       ;;
   esac
+}
+
+@test "lock key with a space: run-cycle exits 0 and leaves the key empty" {
+  ETCD_LOCK_KEY='/locks/cert warden'
+  export ETCD_LOCK_KEY
+
+  run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  [ "$status" -eq 0 ]
+
+  json=$(_cw_test_get_json '/locks/cert warden')
+  case $json in
+    *'"value"'*)
+      printf 'key still present: %s\n' "$json" >&2
+      return 1
+      ;;
+  esac
+}
+
+@test "client auth env is not passed to etcdctl" {
+  stub=$(mktemp -d)
+  leak=$stub/leak
+  cat > "$stub/etcdctl" << 'EOF'
+#!/bin/sh
+if env | grep -q -E '^ETCDCTL_(USER|PASSWORD|CERT|KEY|AUTH_JWT_TOKEN)='; then
+  printf '%s\n' leaked >> "$CW_STUB_LEAK"
+  exit 99
+fi
+case " $* " in
+  *' keep-alive '*) exit 0 ;;
+  *' grant '*) printf '%s\n' '{"ID":1,"TTL":1200}'; exit 0 ;;
+  *' txn '*) printf '%s\n' '{"succeeded":true}'; exit 0 ;;
+  *' revoke '*) exit 0 ;;
+esac
+exit 1
+EOF
+  chmod +x "$stub/etcdctl"
+
+  status=0
+  PATH="$stub:$PATH" CW_STUB_LEAK="$leak" \
+    ETCDCTL_USER=user ETCDCTL_PASSWORD=pass ETCDCTL_CERT=cert \
+    ETCDCTL_KEY=key ETCDCTL_AUTH_JWT_TOKEN=jwt \
+    cw_lock_acquire || status=$?
+  [ "$status" -eq 0 ]
+  if [ -n "${_cw_etcd_keepalive_pid:-}" ]; then
+    wait "$_cw_etcd_keepalive_pid" 2> /dev/null || true
+  fi
+  if [ -e "$leak" ]; then
+    printf 'etcdctl saw client auth env: %s\n' "$(cat "$leak")" >&2
+    rm -rf "$stub"
+    return 1
+  fi
+
+  status=0
+  cw_lock_release || status=$?
+  [ "$status" -eq 0 ]
+  rm -rf "$stub"
 }
 
 @test "implementation does not call etcdctl lock" {

@@ -24,6 +24,7 @@ _cw_lock_acquire() {
   cw_lock_acquire "$@"
 }
 
+# shellcheck disable=SC2120
 _cw_lock_release() {
   _cw_lock_plugin || return $?
   cw_lock_release "$@"
@@ -32,4 +33,11 @@ _cw_lock_release() {
 _cw_lock_hold() {
   _cw_lock_plugin || return $?
   cw_lock_hold "$@"
+}
+
+_cw_lock_exit_trap() {
+  _cw_lock_exit_status=$?
+  trap - EXIT INT TERM
+  _cw_lock_release "$@" || true
+  exit "$_cw_lock_exit_status"
 }

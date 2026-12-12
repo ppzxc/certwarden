@@ -8,9 +8,19 @@ _cw_etcd_key_from_env() {
 }
 
 _cw_etcd_reject_key() {
+  case ${ETCD_LOCK_KEY:-} in
+    *'
+'*)
+      return 2
+      ;;
+  esac
   _cw_etcd_key=$(_cw_etcd_key_from_env)
   case "$_cw_etcd_key" in
     /apisix | /apisix/*)
+      return 2
+      ;;
+    *'
+'*)
       return 2
       ;;
   esac
@@ -32,7 +42,13 @@ _cw_etcd_value_b64() {
 _cw_etcd_ctl() {
   _cw_etcd_limit=$1
   shift
-  timeout "$_cw_etcd_limit" etcdctl \
+  timeout "$_cw_etcd_limit" env \
+    -u ETCDCTL_USER \
+    -u ETCDCTL_PASSWORD \
+    -u ETCDCTL_CERT \
+    -u ETCDCTL_KEY \
+    -u ETCDCTL_AUTH_JWT_TOKEN \
+    etcdctl \
     --endpoints="$ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
@@ -52,6 +68,9 @@ _cw_etcd_txn() {
   _cw_etcd_out=$(printf '%s' "$1" | _cw_etcd_ctl 4s txn) || _cw_etcd_rc=$?
 }
 
+# A timeout can cut the txn after the server committed it. Revoke is
+# best-effort; no keepalive runs on this path, so a leftover lease lasts at
+# most 1200s.
 _cw_etcd_revoke_attempt() {
   if [ -z "${_cw_etcd_attempt_lease_hex:-}" ]; then
     return 0
@@ -87,7 +106,7 @@ cw_lock_acquire() {
   _cw_etcd_reject_key || return $?
 
   _cw_etcd_key=$(_cw_etcd_key_from_env)
-  _cw_etcd_host=$(uname -n | tr -c 'A-Za-z0-9._-' '_')
+  _cw_etcd_host=$(uname -n | tr -d '\n' | tr -c 'A-Za-z0-9._-' '_')
   _cw_etcd_start_id=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   _cw_etcd_attempt_marker=$(printf '%s %s %s' "$_cw_etcd_host" "$$" "$_cw_etcd_start_id")
   _cw_etcd_attempt_lease_hex=
@@ -109,7 +128,7 @@ cw_lock_acquire() {
   _cw_etcd_script=$(
     printf 'mod(%s) = "0"\n\nput %s %s --lease=%s\n\n\nX' \
       "$_cw_etcd_key_q" \
-      "$_cw_etcd_key" \
+      "$_cw_etcd_key_q" \
       "$_cw_etcd_marker_q" \
       "$_cw_etcd_attempt_lease_hex"
   )
@@ -129,11 +148,26 @@ cw_lock_acquire() {
 
   _cw_etcd_lease_hex="$_cw_etcd_attempt_lease_hex"
   _cw_etcd_marker="$_cw_etcd_attempt_marker"
-  etcdctl \
+  env \
+    -u ETCDCTL_USER \
+    -u ETCDCTL_PASSWORD \
+    -u ETCDCTL_CERT \
+    -u ETCDCTL_KEY \
+    -u ETCDCTL_AUTH_JWT_TOKEN \
+    etcdctl \
     --endpoints="$ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     lease keep-alive "$_cw_etcd_lease_hex" > /dev/null 2>&1 &
   _cw_etcd_keepalive_pid=$!
+  _cw_etcd_watchdog_parent_pid=$$
+  _cw_etcd_watchdog_keepalive_pid=$_cw_etcd_keepalive_pid
+  (
+    while kill -0 "$_cw_etcd_watchdog_parent_pid" 2> /dev/null; do
+      sleep 1
+    done
+    kill "$_cw_etcd_watchdog_keepalive_pid" 2> /dev/null || true
+  ) &
+  _cw_etcd_watchdog_pid=$!
   return 0
 }
 
@@ -153,7 +187,7 @@ cw_lock_release() {
     printf 'value(%s) = %s\n\ndel %s\n\n\nX' \
       "$_cw_etcd_key_q" \
       "$_cw_etcd_marker_q" \
-      "$_cw_etcd_key"
+      "$_cw_etcd_key_q"
   )
   _cw_etcd_script=${_cw_etcd_script%X}
   _cw_etcd_txn "$_cw_etcd_script"
@@ -170,6 +204,11 @@ cw_lock_release() {
     esac
   fi
 
+  if [ -n "${_cw_etcd_watchdog_pid:-}" ]; then
+    kill "$_cw_etcd_watchdog_pid" 2> /dev/null || true
+    wait "$_cw_etcd_watchdog_pid" 2> /dev/null || true
+  fi
+  _cw_etcd_watchdog_pid=
   if [ -n "${_cw_etcd_keepalive_pid:-}" ]; then
     kill "$_cw_etcd_keepalive_pid" 2> /dev/null || true
     wait "$_cw_etcd_keepalive_pid" 2> /dev/null || true

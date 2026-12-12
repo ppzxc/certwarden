@@ -52,10 +52,11 @@ jobs:
       - name: etcd checksum gate
         run: sh tests/etcd_checksum_gate.sh
 
+      - name: Install bats
+        run: git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core
+
       - name: Leader claim
-        run: |
-          git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core
-          .cache/bats-core/bin/bats tests/lock_claim.bats
+        run: .cache/bats-core/bin/bats tests/lock_claim.bats
 
       - name: Leader hold
         run: .cache/bats-core/bin/bats tests/lock_hold.bats
