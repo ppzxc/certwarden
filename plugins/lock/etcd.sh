@@ -22,28 +22,41 @@ _cw_etcd_q() {
   printf '"%s"' "$_cw_etcd_q_out"
 }
 
-_cw_etcd_exec() {
+_cw_etcd_value_b64() {
+  printf '%s' "$1" | tr -d '\n' | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
+}
+
+# Short calls use a 5s outer limit so a 1s dial plus a 4s command can finish.
+# etcdctl 3.7.4 runs txn on context.Background and ignores --command-timeout,
+# so txn passes 4s and that outer limit is the command limit.
+_cw_etcd_ctl() {
+  _cw_etcd_limit=$1
+  shift
+  timeout "$_cw_etcd_limit" etcdctl \
+    --endpoints="$ETCD_ENDPOINTS" \
+    --dial-timeout=1s \
+    --command-timeout=4s \
+    --write-out=json \
+    "$@"
+}
+
+_cw_etcd_capture() {
+  _cw_etcd_limit=$1
+  shift
   _cw_etcd_rc=0
-  _cw_etcd_out=$(
-    timeout 5s etcdctl \
-      --endpoints="$ETCD_ENDPOINTS" \
-      --dial-timeout=1s \
-      --command-timeout=4s \
-      --write-out=json \
-      "$@"
-  ) || _cw_etcd_rc=$?
+  _cw_etcd_out=$(_cw_etcd_ctl "$_cw_etcd_limit" "$@") || _cw_etcd_rc=$?
+}
+
+_cw_etcd_txn() {
+  _cw_etcd_rc=0
+  _cw_etcd_out=$(printf '%s' "$1" | _cw_etcd_ctl 4s txn) || _cw_etcd_rc=$?
 }
 
 _cw_etcd_revoke_attempt() {
   if [ -z "${_cw_etcd_attempt_lease_hex:-}" ]; then
     return 0
   fi
-  timeout 5s etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
-    --dial-timeout=1s \
-    --command-timeout=4s \
-    --write-out=json \
-    lease revoke "$_cw_etcd_attempt_lease_hex" > /dev/null 2>&1 || true
+  _cw_etcd_ctl 5s lease revoke "$_cw_etcd_attempt_lease_hex" > /dev/null 2>&1 || true
 }
 
 # Sets _cw_etcd_succeeded to true, false, or empty.
@@ -79,7 +92,7 @@ cw_lock_acquire() {
   _cw_etcd_attempt_marker=$(printf '%s %s %s' "$_cw_etcd_host" "$$" "$_cw_etcd_start_id")
   _cw_etcd_attempt_lease_hex=
 
-  _cw_etcd_exec lease grant 1200
+  _cw_etcd_capture 5s lease grant 1200
   if [ "$_cw_etcd_rc" -ne 0 ]; then
     return 2
   fi
@@ -92,20 +105,16 @@ cw_lock_acquire() {
 
   _cw_etcd_key_q=$(_cw_etcd_q "$_cw_etcd_key")
   _cw_etcd_marker_q=$(_cw_etcd_q "$_cw_etcd_attempt_marker")
-  _cw_etcd_rc=0
-  _cw_etcd_out=$(
-    printf 'mod(%s) = "0"\n\nput %s %s --lease=%s\n\n\n' \
+  # The trailing X survives command substitution so the blank lines before it remain.
+  _cw_etcd_script=$(
+    printf 'mod(%s) = "0"\n\nput %s %s --lease=%s\n\n\nX' \
       "$_cw_etcd_key_q" \
       "$_cw_etcd_key" \
       "$_cw_etcd_marker_q" \
-      "$_cw_etcd_attempt_lease_hex" |
-      timeout 5s etcdctl \
-        --endpoints="$ETCD_ENDPOINTS" \
-        --dial-timeout=1s \
-        --command-timeout=4s \
-        --write-out=json \
-        txn
-  ) || _cw_etcd_rc=$?
+      "$_cw_etcd_attempt_lease_hex"
+  )
+  _cw_etcd_script=${_cw_etcd_script%X}
+  _cw_etcd_txn "$_cw_etcd_script"
 
   _cw_etcd_note_succeeded
 
@@ -140,31 +149,19 @@ cw_lock_release() {
   _cw_etcd_key=$(_cw_etcd_key_from_env)
   _cw_etcd_key_q=$(_cw_etcd_q "$_cw_etcd_key")
   _cw_etcd_marker_q=$(_cw_etcd_q "${_cw_etcd_marker:-}")
-  _cw_etcd_rc=0
-  _cw_etcd_out=$(
-    printf 'value(%s) = %s\n\ndel %s\n\n\n' \
+  _cw_etcd_script=$(
+    printf 'value(%s) = %s\n\ndel %s\n\n\nX' \
       "$_cw_etcd_key_q" \
       "$_cw_etcd_marker_q" \
-      "$_cw_etcd_key" |
-      timeout 5s etcdctl \
-        --endpoints="$ETCD_ENDPOINTS" \
-        --dial-timeout=1s \
-        --command-timeout=4s \
-        --write-out=json \
-        txn
-  ) || _cw_etcd_rc=$?
+      "$_cw_etcd_key"
+  )
+  _cw_etcd_script=${_cw_etcd_script%X}
+  _cw_etcd_txn "$_cw_etcd_script"
 
   _cw_etcd_note_succeeded
 
   _cw_etcd_revoke_rc=0
-  _cw_etcd_revoke_out=$(
-    timeout 5s etcdctl \
-      --endpoints="$ETCD_ENDPOINTS" \
-      --dial-timeout=1s \
-      --command-timeout=4s \
-      --write-out=json \
-      lease revoke "$_cw_etcd_lease_hex" 2>&1
-  ) || _cw_etcd_revoke_rc=$?
+  _cw_etcd_revoke_out=$(_cw_etcd_ctl 5s lease revoke "$_cw_etcd_lease_hex" 2>&1) || _cw_etcd_revoke_rc=$?
   if [ "$_cw_etcd_revoke_rc" -ne 0 ]; then
     case "$_cw_etcd_revoke_out" in
       *"requested lease not found"*)
@@ -206,11 +203,11 @@ cw_lock_hold() {
   fi
 
   _cw_etcd_key=$(_cw_etcd_key_from_env)
-  _cw_etcd_exec get "$_cw_etcd_key"
+  _cw_etcd_capture 5s get "$_cw_etcd_key"
   if [ "$_cw_etcd_rc" -ne 0 ]; then
     return 2
   fi
-  _cw_etcd_b64=$(printf '%s' "$_cw_etcd_out" | tr -d '\n' | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+  _cw_etcd_b64=$(_cw_etcd_value_b64 "$_cw_etcd_out")
   if [ -z "$_cw_etcd_b64" ]; then
     return 2
   fi

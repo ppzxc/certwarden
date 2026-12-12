@@ -13,8 +13,16 @@ _Avoid_: certbridge, 봇, 에이전트
 _Avoid_: 서버, 인스턴스, 컨테이너
 
 **Cycle**:
-**Node** 하나가 **Leader**가 되기를 시도하고, 되면 **Certificate**를 **SSL resource**에 맞추는 한 번의 실행.
+**Node** 하나가 **선점**으로 **Leader**가 되기를 시도하고, 되면 **Certificate**를 **SSL resource**에 맞추는 한 번의 실행.
 _Avoid_: 잡, 크론, 런
+
+**선점**:
+한 **Cycle**이 **Leader** 자리를 한 번 집는 일.
+_Avoid_: 대기, 락 경합
+
+**점유**:
+어느 **Cycle**이 이미 **Leader**로서 그 자리를 쥐고 있는 상태.
+_Avoid_: 장애, 오류
 
 **Leader**:
 그 **Cycle**에서 **Certificate**를 바꿀 독점권을 가진 **Node**.

@@ -9,25 +9,15 @@ setup() {
   unset LOCK_BACKEND
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
+  # shellcheck disable=SC1091
+  . "$CERTWARDEN_ROOT/tests/lock_etcd.sh"
 }
 
 teardown() {
   if [ -n "${CW_STUB:-}" ]; then
     rm -rf "$CW_STUB"
   fi
-  if [ -n "${CW_ETCD_PID:-}" ]; then
-    kill "$CW_ETCD_PID" 2> /dev/null || true
-    wait "$CW_ETCD_PID" 2> /dev/null || true
-  fi
-  i=0
-  while ss -ltn | grep -q '127.0.0.1:23792'; do
-    i=$((i + 1))
-    [ "$i" -lt 50 ] || break
-    sleep 0.1
-  done
-  if [ -n "${CW_ETCD_DATA:-}" ]; then
-    rm -rf "$CW_ETCD_DATA"
-  fi
+  cw_test_etcd_stop
   if [ -n "${CW_HANG_PID:-}" ]; then
     kill "$CW_HANG_PID" 2> /dev/null || true
     wait "$CW_HANG_PID" 2> /dev/null || true
@@ -35,35 +25,6 @@ teardown() {
   if [ -n "${CW_HANG_OUT:-}" ]; then
     rm -f "$CW_HANG_OUT"
   fi
-}
-
-_cw_start_fail_etcd() {
-  export ETCD_ENDPOINTS=http://127.0.0.1:23792
-  CW_ETCD_BIN=$(sh "$CERTWARDEN_ROOT/tests/etcd_fixture.sh")
-  export PATH="$CW_ETCD_BIN:$PATH"
-  CW_ETCD_DATA=$(mktemp -d)
-  etcd \
-    --name default \
-    --data-dir "$CW_ETCD_DATA" \
-    --listen-client-urls http://127.0.0.1:23792 \
-    --advertise-client-urls http://127.0.0.1:23792 \
-    --listen-peer-urls http://127.0.0.1:23892 \
-    --initial-advertise-peer-urls http://127.0.0.1:23892 \
-    --initial-cluster default=http://127.0.0.1:23892 \
-    --initial-cluster-state new \
-    --initial-cluster-token certwarden-test \
-    > "$CW_ETCD_DATA/etcd.log" 2>&1 &
-  CW_ETCD_PID=$!
-  i=0
-  until etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s endpoint health > /dev/null 2>&1; do
-    i=$((i + 1))
-    if [ "$i" -gt 50 ]; then
-      printf 'etcd did not become ready\n' >&2
-      cat "$CW_ETCD_DATA/etcd.log" >&2 || true
-      return 1
-    fi
-    sleep 0.1
-  done
 }
 
 _cw_stub_etcdctl() {
@@ -113,16 +74,12 @@ _cw_stub_was_not_called() {
 }
 
 @test "apisix-other lock key: run-cycle exits 0 and leaves the key empty" {
-  _cw_start_fail_etcd
+  cw_test_etcd_start 23792 23892
   export ETCD_LOCK_KEY=/apisix-other
   run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 0 ]
 
-  json=$(etcdctl get /apisix-other \
-    --endpoints="$ETCD_ENDPOINTS" \
-    --dial-timeout=1s \
-    --command-timeout=4s \
-    --write-out=json)
+  json=$(_cw_test_get_json /apisix-other)
   case $json in
     *'"value"'*)
       printf 'key still present: %s\n' "$json" >&2
@@ -219,12 +176,12 @@ EOF
     "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   end=$(date +%s%N)
   elapsed=$(((end - start) / 1000000))
-  if [ "$status" -ne 2 ] || [ "$elapsed" -lt 4000 ] || [ "$elapsed" -ge 15000 ]; then
+  if [ "$status" -ne 2 ] || [ "$elapsed" -lt 4000 ] || [ "$elapsed" -ge 5000 ]; then
     printf 'status=%s elapsed_ms=%s\n' "$status" "$elapsed" >&2
   fi
   [ "$status" -eq 2 ]
   [ "$elapsed" -ge 4000 ]
-  [ "$elapsed" -lt 15000 ]
+  [ "$elapsed" -lt 5000 ]
 }
 
 @test "usage errors exit 1" {
