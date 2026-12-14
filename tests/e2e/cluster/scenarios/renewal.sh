@@ -4,6 +4,9 @@
 # Sourced by cluster/harness.sh.
 
 cw_scenario_cluster_renewal() {
+  _cw_renewal_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_renewal_started_epoch=$(date +%s)
+  _cw_renewal_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-300}
   _cw_renewal_node=${1:-}
   _cw_renewal_roles=0
   if cw_cluster_scenario_roles_load; then
@@ -90,10 +93,18 @@ cw_scenario_cluster_renewal() {
     --arg issued "$_cw_renewal_issued_fp" \
     --argjson recorded_before "$_cw_renewal_before_recorded" \
     --argjson recorded_after "$_cw_renewal_after_recorded" \
+    --arg started_at "$_cw_renewal_started_at" \
+    --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration_seconds \
+    "$(($(date +%s) - _cw_renewal_started_epoch))" \
+    --argjson timeout_seconds "$_cw_renewal_timeout" \
     '{node: $node, rc: $rc, before_sha256: $before,
       after_sha256: $after, issued_fullchain_sha256: $issued,
       issued_recorded_at_before: $recorded_before,
       issued_recorded_at_after: $recorded_after,
+      started_at: $started_at, finished_at: $finished_at,
+      duration_seconds: $duration_seconds,
+      timeout_seconds: $timeout_seconds,
       dns01: true, acme: true}' \
     > "$_cw_renewal_dir/result.json"
   cw_cluster_record_etcd || true
