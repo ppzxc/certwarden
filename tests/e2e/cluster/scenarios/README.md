@@ -56,22 +56,25 @@ the schema stable: `schema: 1`, and one metadata file per scenario script.
 ### `ca-dns-failure`
 
 Runs the same failure/recovery contract twice, once for `pebble` and once for
-`challtestsrv`. Pebble keeps accounts in memory, so restarting it invalidates
-ACME accounts on Nodes that registered before the restart. The Pebble case
-therefore fails on Node A and recovers on never-used Node B; the challtestsrv
-case then fails on never-used Node C and recovers on B. This keeps a stale ACME
-account from masquerading as the injected DNS failure.
+`challtestsrv`. Pebble keeps CA accounts in memory, so it is
+`docker compose pause`d rather than stopped: the CA is unreachable during the
+fault, but its account state survives restore. challtestsrv is stateless and
+is `docker compose stop`ped. Failure Cycles use Nodes A and C, while recovery
+uses Node B, so a stale ACME account cannot masquerade as the injected
+dependency failure.
 
 1. Record baseline issued-copy/SSL/lock state and all serving fingerprints.
-2. `docker compose stop <dependency>` and run a forced renew Cycle
+2. Inject the dependency fault and run a forced renew Cycle
    (`RENEW_THRESHOLD_DAYS=30`). It must exit non-zero, and its log must show
    the injected dependency endpoint failing.
 3. Assert no partial issued-copy or SSL write, exactly one issued copy and
    one SSL resource per APISIX remain, the lock is clear, and all three
    APISIXes still serve the baseline Certificate.
-4. `docker compose start <dependency>` and wait for readiness.
+4. Restore the dependency (`unpause pebble` / `start challtestsrv`) and wait
+   for readiness.
 5. Run the next Cycle. It must succeed, record a new issued copy, and converge
-   all three APISIXes on a new fingerprint.
+   all three APISIXes on a new fingerprint. Because Pebble account state
+   survives the pause, the scenario can be rerun in the same cluster.
 
 ## Evidence
 

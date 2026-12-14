@@ -73,12 +73,12 @@ sh tests/e2e/cluster/run.sh drive failure-recovery   # both, in order
   a write-required Cycle from a surviving Node, verify the restarted APISIX
   converges, restart all APISIXes with intact etcd, and prove no unnecessary
   issuance/write with a keep Cycle.
-- `ca-dns-failure`: stop Pebble, then stop challtestsrv, during forced
+- `ca-dns-failure`: pause Pebble, then stop challtestsrv, during forced
   renew. Each failed Cycle must be non-zero with no issued-copy/SSL/lock
   change and the existing serving Certificate intact; the next Cycle after
-  restore must succeed and converge all three APISIXes. The cases use
-  different Nodes so Pebble's in-memory account reset cannot mask the DNS
-  failure with a stale ACME account.
+  restore must succeed and converge all three APISIXes. Pebble is paused so
+  its in-memory account state survives, and failure/recovery use different
+  Nodes so a stale ACME account cannot mask the injected failure.
 
 Each scenario has `scenarios/<name>.tier.json` metadata (`tier: nightly`,
 `manual: true`, simulation label, entrypoints, faults, assertions) for #23.
