@@ -76,3 +76,37 @@ jobs:
 
       - name: Pebble Cycle issuance and renewal
         run: make test-e2e
+
+      - name: Upload E2E evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .e2e-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  cluster-e2e:
+    name: cluster core (single-host simulation, not real 3-host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Three-Node DNS-01 issuance and APISIX propagation
+        run: make test-e2e-cluster
+
+      - name: Upload cluster E2E evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: cluster-e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .e2e-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
