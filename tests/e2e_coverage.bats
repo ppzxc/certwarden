@@ -123,8 +123,10 @@ write_scenario_result() {
 }
 
 @test "coverage uses per-scenario Bats ownership instead of the suite result" {
-  jq -n '{schema: 1, scenarios: {
-    contention: ["tests/e2e_cluster_scenarios.bats"]
+  jq -n '{schema: 1, layers: {
+    "single-host-cluster-simulation": {
+      contention: ["tests/e2e_cluster_scenarios.bats"]
+    }
   }}' > "$BATS_TEST_TMPDIR/bats-map.json"
   write_feature "$CLUSTER_RUN" contention success
   write_feature "$CLUSTER_RUN" keep success
@@ -152,10 +154,19 @@ write_scenario_result() {
 }
 
 @test "Bats coverage map names existing tests for every registered scenario" {
-  run jq -e '.schema == 1 and (.scenarios | length) == 26' \
-    "$BATS_COVERAGE"
+  run jq -e '
+    .schema == 1
+    and (.layers["single-node"] | length) == 7
+    and (.layers["single-host-cluster-simulation"] | length) == 21
+    and (.layers["single-node"].keep
+      | index("tests/e2e_cluster_harness.bats") | not)
+    and (.layers["single-host-cluster-simulation"].keep
+      | index("tests/e2e_cluster_harness.bats") != null)
+    and (.layers["single-host-cluster-simulation"].renewal
+      | index("tests/e2e_cluster_harness.bats") != null)
+  ' "$BATS_COVERAGE"
   [ "$status" -eq 0 ]
-  for file in $(jq -r '.scenarios[][]' "$BATS_COVERAGE"); do
+  for file in $(jq -r '.layers[][][]' "$BATS_COVERAGE"); do
     [ -f "$CERTWARDEN_ROOT/$file" ] || return 1
   done
 

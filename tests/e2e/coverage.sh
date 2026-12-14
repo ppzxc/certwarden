@@ -138,11 +138,13 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
   fail "missing Bats coverage map: $bats_coverage_file"
 jq -e '
   .schema == 1
-  and (.scenarios | type == "object")
-  and all(.scenarios[]; type == "array" and all(.[]; type == "string"))
+  and (.layers | type == "object")
+  and all(.layers[];
+    type == "object"
+    and all(.[]; type == "array" and all(.[]; type == "string")))
 ' "$bats_coverage_file" > /dev/null ||
   fail "invalid Bats coverage map: $bats_coverage_file"
-jq -c '.scenarios' "$bats_coverage_file" > "$tmp/bats-map.json"
+jq -c '.layers' "$bats_coverage_file" > "$tmp/bats-map.json"
 
 cw_coverage_resolve_run() {
   _cw_resolve_root=$1
@@ -351,7 +353,7 @@ jq -c '.[]' "$tmp/merged.json" | while IFS= read -r _cw_scenario; do
     --arg evidence "$_cw_evidence" \
     --argjson result_duration "$_cw_duration_json" \
     --argjson result_timeout "$_cw_timeout_json" \
-    '($bats[0][.name] // []) as $bats_files |
+    '($bats[0]["single-host-cluster-simulation"][.name] // []) as $bats_files |
     . + {
       bats: $bats_files,
       layer: $layer,
@@ -393,7 +395,7 @@ do
     --arg evidence "$_cw_single_evidence" \
     --argjson duration "$_cw_single_duration_json" \
     --argjson timeout "$_cw_single_timeout_json" \
-    '($bats[0][$name] // []) as $bats_files |
+    '($bats[0]["single-node"][$name] // []) as $bats_files |
     {name: $name, issue: $issue, tier: "pr", manual: true,
       bats: $bats_files,
       layer: "single-node",
