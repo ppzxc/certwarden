@@ -47,6 +47,10 @@ fi
 if [ "${MAKEFILE_TEST_FAIL:-}" = "${0##*/}" ]; then
   exit 1
 fi
+if [ -n "${MAKEFILE_TEST_ENV_LOG:-}" ]; then
+  printf '%s\n' "${CW_E2E_NIGHTLY_INCLUDE_MANUAL-unset}" \
+    > "$MAKEFILE_TEST_ENV_LOG"
+fi
 EOF
   chmod +x "$tmp/$_cw_make_stub_path"
 }
@@ -113,12 +117,23 @@ make -C "$tmp" test-e2e-cluster-restart > "$tmp/restart.out" 2>&1 ||
 diff -u "$tmp/restart.expected" "$MAKEFILE_TEST_LOG" > "$tmp/restart.diff" ||
   fail "make test-e2e-cluster-restart ran an unexpected command"
 
+export MAKEFILE_TEST_ENV_LOG="$tmp/nightly.env"
 : > "$MAKEFILE_TEST_LOG"
 printf 'run.sh nightly\n' > "$tmp/nightly.expected"
 make -C "$tmp" test-e2e-cluster-nightly > "$tmp/nightly.out" 2>&1 ||
   fail "make test-e2e-cluster-nightly failed"
 diff -u "$tmp/nightly.expected" "$MAKEFILE_TEST_LOG" > "$tmp/nightly.diff" ||
   fail "make test-e2e-cluster-nightly ran an unexpected command"
+[ "$(cat "$MAKEFILE_TEST_ENV_LOG")" = 1 ] ||
+  fail "make test-e2e-cluster-nightly did not include manual scenarios by default"
+
+: > "$MAKEFILE_TEST_LOG"
+CW_E2E_NIGHTLY_INCLUDE_MANUAL=0 make -C "$tmp" test-e2e-cluster-nightly \
+  > "$tmp/nightly-scheduled.out" 2>&1 ||
+  fail "scheduled-mode test-e2e-cluster-nightly failed"
+[ "$(cat "$MAKEFILE_TEST_ENV_LOG")" = 0 ] ||
+  fail "make test-e2e-cluster-nightly overrode CW_E2E_NIGHTLY_INCLUDE_MANUAL=0"
+unset MAKEFILE_TEST_ENV_LOG
 
 : > "$MAKEFILE_TEST_LOG"
 printf 'coverage.sh\n' > "$tmp/coverage.expected"

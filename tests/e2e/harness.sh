@@ -786,13 +786,29 @@ cw_record_feature() {
   _cw_feature_name=$1
   _cw_feature_rc=$2
   _cw_feature_started=$3
+  _cw_feature_timeout=${4:-${CW_E2E_FEATURE_TIMEOUT_SECONDS:-900}}
+  _cw_feature_started_epoch=${5:-0}
+  case $_cw_feature_timeout in
+    '' | *[!0-9]*) _cw_feature_timeout=900 ;;
+  esac
+  case $_cw_feature_started_epoch in
+    '' | *[!0-9]*) _cw_feature_started_epoch=0 ;;
+  esac
+  _cw_feature_duration=0
+  if [ "$_cw_feature_started_epoch" -gt 0 ]; then
+    _cw_feature_duration=$(($(date +%s) - _cw_feature_started_epoch))
+  fi
   mkdir -p "$CW_E2E_RUN_DIR/features"
   jq -n --arg name "$_cw_feature_name" \
     --argjson rc "$_cw_feature_rc" \
     --arg started_at "$_cw_feature_started" \
     --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration_seconds "$_cw_feature_duration" \
+    --argjson timeout_seconds "$_cw_feature_timeout" \
     '{name: $name, rc: $rc, result: (if $rc == 0 then "success" else "failure" end),
-      started_at: $started_at, finished_at: $finished_at}' \
+      started_at: $started_at, finished_at: $finished_at,
+      duration_seconds: $duration_seconds,
+      timeout_seconds: $timeout_seconds}' \
     > "$CW_E2E_RUN_DIR/features/$_cw_feature_name.json"
 }
 
@@ -898,7 +914,26 @@ cw_doctor_build() {
   _cw_doctor_image=$(docker image inspect --format '{{.Id}}' \
     certwarden:e2e 2> /dev/null) || return 1
   [ -n "$_cw_doctor_image" ] || return 1
-  printf '     certwarden:e2e %s\n' "$_cw_doctor_image"
+  _cw_doctor_build_file=$CW_E2E_RUN_DIR/up/build.json
+  if [ ! -f "$_cw_doctor_build_file" ]; then
+    printf '     expected build metadata is missing: %s\n' \
+      "$_cw_doctor_build_file"
+    return 1
+  fi
+  _cw_doctor_expected=$(jq -r '.id // empty' \
+    "$_cw_doctor_build_file" 2> /dev/null) || return 1
+  if [ -z "$_cw_doctor_expected" ]; then
+    printf '     expected build id is missing from %s\n' \
+      "$_cw_doctor_build_file"
+    return 1
+  fi
+  if [ "$_cw_doctor_image" != "$_cw_doctor_expected" ]; then
+    printf '     certwarden:e2e %s does not match expected %s\n' \
+      "$_cw_doctor_image" "$_cw_doctor_expected"
+    return 1
+  fi
+  printf '     certwarden:e2e %s matches up/build.json\n' \
+    "$_cw_doctor_image"
 }
 
 cw_doctor_project() {
@@ -1619,10 +1654,13 @@ cw_drive_one() {
   _cw_drive_one_name=$1
   _cw_drive_one_fn=$2
   _cw_drive_one_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_drive_one_started_epoch=$(date +%s)
   _cw_drive_one_rc=0
   "$_cw_drive_one_fn" || _cw_drive_one_rc=$?
   cw_record_feature "$_cw_drive_one_name" "$_cw_drive_one_rc" \
-    "$_cw_drive_one_started"
+    "$_cw_drive_one_started" \
+    "${CW_E2E_FEATURE_TIMEOUT_SECONDS:-900}" \
+    "$_cw_drive_one_started_epoch"
   return "$_cw_drive_one_rc"
 }
 

@@ -121,6 +121,35 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "scenario tier groups keep the manual timing-sensitive case out of nightly" {
+  run cw_cluster_scenario_names nightly
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | sed '/^$/d' | wc -l)" -eq 4 ]
+  ! printf '%s\n' "$output" | grep -qx 'post-apisix-pre-lock-release'
+
+  run cw_cluster_scenario_names manual
+  [ "$status" -eq 0 ]
+  [ "$output" = 'post-apisix-pre-lock-release' ]
+
+  run cw_cluster_scenario_names all
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | sed '/^$/d' | wc -l)" -eq 5 ]
+  printf '%s\n' "$output" | grep -qx 'post-apisix-pre-lock-release'
+}
+
+@test "nightly selection excludes manual scenarios unless explicitly enabled" {
+  grep -q 'cw_cmd_scenario nightly || _cw_nightly_rc=$?' \
+    "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"
+  grep -q 'cw_cmd_scenario all || _cw_nightly_rc=$?' \
+    "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"
+  grep -q 'CW_E2E_NIGHTLY_INCLUDE_MANUAL:-0' \
+    "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"
+  grep -q 'manual_scenarios: ($manual_scenarios == 1)' \
+    "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"
+  grep -q "CW_E2E_NIGHTLY_INCLUDE_MANUAL: \${{ github.event_name == 'workflow_dispatch' && inputs.tier == 'manual' && '1' || '0' }}" \
+    "$CERTWARDEN_ROOT/.github/workflows/e2e-nightly.yml"
+}
+
 @test "cluster CLI documents and validates the scenario stage" {
   run "$CERTWARDEN_ROOT/tests/e2e/cluster/run.sh" help
   [ "$status" -eq 0 ]

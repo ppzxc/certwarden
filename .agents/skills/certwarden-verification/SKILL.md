@@ -60,8 +60,10 @@ sh tests/e2e/run.sh doctor
 ```
 
 Success means exit 0, `doctor/doctor.rc` contains `0`, and
-`doctor/doctor.txt` ends with `doctor ok`. Doctor performs no build, start,
-stop, restart, exec, or write operation.
+`doctor/doctor.txt` ends with `doctor ok`. The current `certwarden:e2e`
+image ID must match the `up/build.json` recorded by `up`; a stale image
+fails the build check. Doctor performs no build, start, stop, restart, exec,
+or write operation.
 
 ## Drive
 
@@ -199,8 +201,9 @@ sh tests/e2e/cluster/run.sh doctor
 
 `up` builds one image and starts three etcd members, waits for quorum, then
 starts three APISIX instances. `doctor` is read-only and must end with
-`doctor ok` and `doctor/doctor.rc` containing `0`. The Certwarden contexts are
-not long-running services.
+`doctor ok` and `doctor/doctor.rc` containing `0`. The build check matches the
+current image ID to `up/build.json`. The Certwarden contexts are not
+long-running services.
 
 ### Cluster drive
 
@@ -216,7 +219,9 @@ Run the nightly/manual failure groups against an already staged cluster:
 
 ```sh
 sh tests/e2e/cluster/run.sh drive failure-recovery
-sh tests/e2e/cluster/run.sh scenario all
+sh tests/e2e/cluster/run.sh scenario nightly   # non-manual scenarios only
+sh tests/e2e/cluster/run.sh scenario manual    # manual scenarios only
+sh tests/e2e/cluster/run.sh scenario all       # every scenario
 sh tests/e2e/cluster/run.sh drive etcd-quorum-nightly
 sh tests/e2e/cluster/run.sh drive restart-matrix
 ```
@@ -231,8 +236,13 @@ make test-e2e-cluster-nightly
 
 `drive all` is the PR core and excludes nightly/manual scenarios. `nightly`
 runs the PR core, #19 failure recovery, #20 scenarios, #21 quorum matrix, and
-#23 restart matrix. `drive restart-matrix` runs the five restart modes with
-volume-deleting reinitialization last.
+#23 restart matrix. `run.sh nightly` defaults to the non-manual scenario
+group; set `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` to include the manual
+timing-sensitive scenario. The local `make test-e2e-cluster-nightly` wrapper
+sets that variable to `1` unless the caller overrides it. Scheduled CI sets
+it to `0`; a manual `workflow_dispatch` with `tier=manual` sets it to `1`.
+`drive restart-matrix` runs the five restart modes with volume-deleting
+reinitialization last.
 
 ### Cluster evidence
 

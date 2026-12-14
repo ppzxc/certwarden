@@ -299,9 +299,27 @@ write_state() {
   [ "$status" -eq 0 ]
 }
 
+@test "dependency policy centralizes fault and restore actions" {
+  run cw_scenario_dependency_policy pebble fault
+  [ "$status" -eq 0 ]
+  [ "$output" = pause ]
+  run cw_scenario_dependency_policy pebble restore
+  [ "$status" -eq 0 ]
+  [ "$output" = unpause ]
+  run cw_scenario_dependency_policy challtestsrv fault
+  [ "$status" -eq 0 ]
+  [ "$output" = stop ]
+  run cw_scenario_dependency_policy challtestsrv restore
+  [ "$status" -eq 0 ]
+  [ "$output" = start ]
+  run cw_scenario_dependency_policy unknown fault
+  [ "$status" -ne 0 ]
+}
+
 @test "scenario result is labeled simulation and records tier and cycles" {
   run cw_scenario_result apisix-failure success \
-    '{"cycle":"apisix-failure-write"}'
+    '{"cycle":"apisix-failure-write"}' \
+    "2026-01-01T00:00:00Z" 1 600
   [ "$status" -eq 0 ]
 
   _result=$CW_E2E_RUN_DIR/scenarios/apisix-failure/result.json
@@ -315,6 +333,10 @@ write_state() {
     and .topology == "single-host-3-node-simulation"
     and .result == "success"
     and .cycle == "apisix-failure-write"
+    and .started_at == "2026-01-01T00:00:00Z"
+    and (.duration_seconds | type) == "number"
+    and .duration_seconds >= 0
+    and .timeout_seconds == 600
   ' "$_result"
   [ "$status" -eq 0 ]
 }

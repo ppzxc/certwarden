@@ -22,7 +22,8 @@ write_feature() {
     '{name: $name, result: $result,
       rc: (if $result == "success" then 0 else 1 end),
       started_at: "2026-01-01T00:00:00Z",
-      finished_at: "2026-01-01T00:01:00Z"}' \
+      finished_at: "2026-01-01T00:01:00Z",
+      duration_seconds: 12, timeout_seconds: 180}' \
     > "$_run/features/$_name.json"
 }
 
@@ -70,6 +71,7 @@ write_scenario_result() {
     and .tiers.cloudflare_le_staging.result == "unverified"
     and (.scenarios[] | select(.name == "contention")
       | .result == "passed" and .tier == "pr"
+        and .duration_seconds == 12 and .timeout_seconds == 180
         and .layer == "single-host-cluster-simulation")
     and (.scenarios[] | select(.name == "apisix-failure")
       | .result == "passed" and .tier == "nightly"
@@ -81,7 +83,8 @@ write_scenario_result() {
     and (.scenarios[] | select(.name == "etcd-quorum-loss")
       | .result == "unverified")
     and (.scenarios[] | select(.name == "issuance")
-      | .result == "passed" and .layer == "single-node")
+      | .result == "passed" and .layer == "single-node"
+        and .duration_seconds == 12 and .timeout_seconds == 180)
     and (.scenarios[] | select(.name == "renewal")
       | .result == "unverified" and .layer == "single-node")
   ' "$OUT/coverage.json"
@@ -89,6 +92,7 @@ write_scenario_result() {
 
   grep -q 'Real 3-host' "$OUT/coverage.md"
   grep -q 'unverified' "$OUT/coverage.md"
+  grep -q '^| contention | passed |' "$OUT/coverage.md"
   ! grep -Eq 'Real 3-host[^|]*\|[^|]*passed' "$OUT/coverage.md"
 }
 
@@ -147,6 +151,25 @@ write_scenario_result() {
   ' "$OUT/coverage.json"
   [ "$status" -eq 0 ]
 }
+@test "PR registration includes the one-member etcd check run by drive all" {
+  run jq -e '
+    .tier == "pr"
+    and (.scenarios[] | select(.name == "etcd-one-member-down")
+      | .issue == 21 and .drive == "etcd-one-member-down")
+  ' "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/pr-registration.json"
+  [ "$status" -eq 0 ]
+
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+  run jq -e '
+    .scenarios[] | select(.name == "etcd-one-member-down")
+    | .tier == "pr" and .issue == 21 and .source == "pr-registration"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
 @test "coverage falls back to feature evidence when scenario result has no result field" {
   write_feature "$CLUSTER_RUN" contention success
   mkdir -p "$CLUSTER_RUN/scenarios/contention"

@@ -188,6 +188,8 @@ EOF
   export CW_E2E_OWNED CW_E2E_STARTED
   export DOCKER_STUB_OWNED=1
   cw_state_write
+  mkdir -p "$CW_E2E_RUN_DIR/up"
+  jq -n '{id: "sha256:testimage"}' > "$CW_E2E_RUN_DIR/up/build.json"
   cw_check_pebble() { return 0; }
   cw_check_challtestsrv() { return 0; }
   cw_cluster_doctor_admin() { return 0; }
@@ -213,6 +215,26 @@ EOF
       *"$forbidden"*) return 1 ;;
     esac
   done
+}
+
+@test "cluster doctor build check rejects an image different from up metadata" {
+  mkdir -p "$CW_E2E_RUN_DIR/up"
+  jq -n '{id: "sha256:testimage"}' > "$CW_E2E_RUN_DIR/up/build.json"
+
+  run cw_doctor_build
+  [ "$status" -eq 0 ]
+  case $output in
+    *"matches up/build.json"*) ;;
+    *) return 1 ;;
+  esac
+
+  jq -n '{id: "sha256:stale"}' > "$CW_E2E_RUN_DIR/up/build.json"
+  run cw_doctor_build
+  [ "$status" -ne 0 ]
+  case $output in
+    *"does not match expected"*) ;;
+    *) return 1 ;;
+  esac
 }
 
 @test "cluster manifest records topology, simulation, and all nodes" {

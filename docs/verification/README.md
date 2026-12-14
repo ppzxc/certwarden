@@ -171,8 +171,11 @@ those external prerequisites.
 
 The unified `.github/workflows/e2e-nightly.yml` runs Bats, single-Node E2E,
 the #18-#21 cluster failure matrix, and the #23 restart matrix on a schedule
-and on `workflow_dispatch`. Every run uploads its evidence and a coverage
-report, including failed runs.
+and on `workflow_dispatch`. Scheduled runs exclude the timing-sensitive
+manual #20 scenario and leave it `unverified`; a manual dispatch with
+`tier=manual` includes it. The local `make test-e2e-cluster-nightly` wrapper
+includes it by default unless `CW_E2E_NIGHTLY_INCLUDE_MANUAL=0` is set. Every
+run uploads its evidence and a coverage report, including failed runs.
 
 `tests/e2e/coverage.sh` (or `make test-e2e-coverage`) writes `coverage.json`
 and `coverage.md`. It consumes the PR registration, #19/#20/#23
@@ -180,7 +183,10 @@ and `coverage.md`. It consumes the PR registration, #19/#20/#23
 evidence. The report separates Bats, single Node, single-host cluster
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
-listed separately with duration and timeout.
+listed separately with duration and timeout. The coverage matrix shows the
+Bats result for the ACME-free branch/contract layer. The timing-sensitive
+manual scenario remains `unverified` in a scheduled report that did not
+execute it.
 
 ## Maintenance outcomes
 

@@ -3,7 +3,10 @@
 These scenarios are **test-only, single-host simulations** of three Nodes. They
 are not real three-host proof. They reuse the #16 cluster harness and drive the
 real `run-cycle` CLI; fault injection is external `docker compose` lifecycle
-actions only. No product hooks, Admin writes, or etcd writes are used.
+actions only, and there are no product hooks. Assertions use read-only
+Admin/etcd/serving observations. The only writes are explicit cleanup of
+scenario-created SSL IDs and issued copies so a rerun starts from a known
+state; cleanup is never fault injection or assertion setup.
 
 ## Entry points
 

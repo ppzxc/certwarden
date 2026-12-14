@@ -31,13 +31,15 @@ Stages:
            cluster-restart-ordered, restart-matrix, all.
            all includes the PR core plus the PR-safe one-member check;
            nightly/manual failure scenarios stay out of all.
-  scenario Run an issue #20 interruption/recovery scenario by name, or all.
+  scenario Run issue #20 interruption/recovery scenarios by name, all,
+           nightly (non-manual tiers), or manual (manual tiers only).
            Scenarios use external fault injection and keep evidence.
   restart-matrix
            up, doctor, drive the #23 restart matrix, collect, down.
   nightly  up, doctor, then #18 PR core, #19 failure-recovery,
-           #20 scenario all, #21 etcd-quorum-nightly, #23
-           restart-matrix, collect, down.
+           #20 non-manual scenarios (all scenarios when
+           CW_E2E_NIGHTLY_INCLUDE_MANUAL=1), #21 etcd-quorum-nightly,
+           #23 restart-matrix, collect, down.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.
@@ -49,6 +51,9 @@ Environment:
   CW_E2E_EVIDENCE_ROOT   Evidence root (default: .e2e-evidence).
   CW_E2E_STATE_DIR       Run state directory (default: evidence/cluster-state).
   CW_E2E_PROJECT         Compose project (default: per-run cluster project).
+  CW_E2E_NIGHTLY_INCLUDE_MANUAL
+                         Set to 1 to include the manual timing-sensitive
+                         scenario in run.sh nightly (default: 0).
   CW_E2E_*_PORT          Host port overrides for every published port.
 
 Scenario metadata for #20 (tier, timeout, timing sensitivity) is in

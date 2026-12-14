@@ -2,7 +2,8 @@
 # External-fault-injection helpers for issue #20 scenarios.
 # Sourced after cluster/harness.sh. No product hooks: detached compose runs,
 # docker kill signals, read-only Admin/etcd observations, and a test-only
-# Admin proxy are the only fault-injection seams.
+# Admin proxy are the only fault-injection seams. Cleanup alone may delete
+# scenario-created SSL IDs and issued copies; it is not fault injection.
 #
 # Helpers whose semantics differ from #21's canonical etcd-quorum helpers use
 # the cw_scenario20_* namespace. In particular, sourcing this file after
@@ -674,7 +675,8 @@ cw_scenario_finish() {
       --argjson rc "$_cw_sc_finish_rc" \
       '{result: $result, rc: $rc}')"
   cw_record_feature "$CW_SCENARIO_NAME" "$_cw_sc_finish_rc" \
-    "$CW_SCENARIO_STARTED_AT"
+    "$CW_SCENARIO_STARTED_AT" "$CW_SCENARIO_TIMEOUT" \
+    "$CW_SCENARIO_STARTED_EPOCH"
   return "$_cw_sc_finish_rc"
 }
 
