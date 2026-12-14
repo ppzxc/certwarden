@@ -63,13 +63,17 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 
 | Feature | Bats: ACME-free branch/contract tests | Single Node: this skill and `tests/e2e` | Single-host cluster simulation: `tests/e2e/cluster` | Real 3-host | Cloudflare / Let's Encrypt staging |
 | --- | --- | --- | --- | --- | --- |
-| First issuance | Cycle/issuance branch and fake Admin contracts; no live ACME | Live `drive issuance`; Pebble, DNS-01, issued copy, real APISIX serving | Separate #16/#18 simulation covers cluster issuance, contention, contexts, and propagation; not this single-Node run | Not proven; blocked on a production cluster deployment definition | Not proven; manual gate requiring Cloudflare and public DNS |
-| Renewal | Expiry and Renewal threshold branches; no live ACME | Live `drive renewal` after issuance; serving fingerprint changes | Separate #18 cluster renewal scenario; not this single-Node run | Not proven; blocked | Not proven; manual gate |
-| Keep | Non-due/no-write branches; no live ACME | Live `drive keep`; no ACME and no Admin write | Separate #18 cluster keep scenario; not this single-Node run | Not proven; blocked | Not proven; manual gate |
-| Deploy-only recovery | Issued-copy-before-deploy and recovery branches; no live ACME | Live `drive recovery`; CA/DNS stopped, ACME unavailable, APISIX converges | Not registered in the #16/#18 cluster harness | Not proven; blocked | Not proven; manual gate |
-| Process restart | Harness snapshot/preservation assertions only | Live `drive restart-process`; same containers and volumes, state survives | Not registered in the #16/#18 cluster harness | Not proven; blocked | Not proven; manual gate |
-| Volume-preserving recreate | Harness snapshot/preservation assertions only | Live `drive recreate-preserve`; new containers, same volumes and state | Not registered in the #16/#18 cluster harness | Not proven; blocked | Not proven; manual gate |
-| Volume-deleting reinitialization | Harness fresh-state assertions only | Live `drive reinit-volumes`; old volumes/state removed, new fingerprint and issuance time | Not registered in the #16/#18 cluster harness | Not proven; blocked | Not proven; manual gate |
+| First issuance | Cycle/issuance branch and fake Admin contracts; no live ACME | Live `drive issuance`; Pebble, DNS-01, issued copy, real APISIX serving | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked on a production cluster deployment definition | Not proven; manual gate requiring Cloudflare and public DNS |
+| Renewal | Expiry and Renewal threshold branches; no live ACME | Live `drive renewal` after issuance; serving fingerprint changes | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+| Keep | Non-due/no-write branches; no live ACME | Live `drive keep`; no ACME and no Admin write | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+| Deploy-only recovery | Issued-copy-before-deploy and recovery branches; no live ACME | Live `drive recovery`; CA/DNS stopped, ACME unavailable, APISIX converges | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+| Process restart | Harness snapshot/preservation assertions only | Live `drive restart-process`; same containers and volumes, state survives | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+| Volume-preserving recreate | Harness snapshot/preservation assertions only | Live `drive recreate-preserve`; new containers, same volumes and state | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+| Volume-deleting reinitialization | Harness fresh-state assertions only | Live `drive reinit-volumes`; old volumes/state removed, new fingerprint and issuance time | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+
+Cluster scenarios are owned and reported by the separate cluster harness, not
+by this single-Node skill. A single-Node pass never marks a cluster scenario as
+passed.
 
 The single-Node skill proves only the Single Node column. It does **not** run or
 prove the single-host cluster simulation, real three-host deployment, or
