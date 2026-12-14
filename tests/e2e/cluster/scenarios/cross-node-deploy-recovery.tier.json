@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "scenario": "cross-node-deploy-recovery",
+  "issue": 20,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh scenario cross-node-deploy-recovery"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "test-only Admin proxy blocks PUT after the issued-copy write",
+    "docker kill --signal=TERM on the blocked Cycle",
+    "stop pebble and challtestsrv during the recovery Cycle"
+  ],
+  "assertions": [
+    "the issued copy is written while the SSL resource is still absent",
+    "the interrupted Cycle exits 143 and releases the lock",
+    "a different Node deploys the issued copy with ACME stopped",
+    "the issued copy is unchanged and all APISIXes serve the recovered Certificate"
+  ]
+}
