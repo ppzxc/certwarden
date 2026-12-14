@@ -801,8 +801,54 @@ cw_cmd_drive() {
   return "$_cw_cluster_drive_rc"
 }
 
+cw_cmd_scenario() {
+  if [ "$#" -eq 0 ]; then
+    cw_fail "usage: run.sh scenario <name|all>" || true
+    return 2
+  fi
+  _cw_scenario_names=
+  if [ "$1" = all ]; then
+    _cw_scenario_names=$(jq -r '.scenarios[].name' \
+      "$CW_E2E_CLUSTER_DIR/scenarios/metadata.json") || return 2
+  else
+    _cw_scenario_names=$*
+  fi
+  for _cw_scenario_name in $_cw_scenario_names; do
+    case $_cw_scenario_name in
+      '' | *[!a-z0-9-]*)
+        cw_fail "invalid scenario name $_cw_scenario_name" || true
+        return 2
+        ;;
+    esac
+    if [ ! -x "$CW_E2E_CLUSTER_DIR/scenarios/$_cw_scenario_name.sh" ]; then
+      cw_fail "unknown scenario $_cw_scenario_name" || true
+      return 2
+    fi
+  done
+  if ! cw_run_open; then
+    cw_fail "no staged run; call up first"
+    return 1
+  fi
+  if [ "${CW_E2E_STARTED:-0}" != 1 ]; then
+    cw_fail "run $CW_E2E_RUN_ID is not up"
+    return 1
+  fi
+  _cw_scenario_rc=0
+  for _cw_scenario_name in $_cw_scenario_names; do
+    _cw_scenario_rc=0
+    "$CW_E2E_CLUSTER_DIR/scenarios/$_cw_scenario_name.sh" ||
+      _cw_scenario_rc=$?
+    if [ "$_cw_scenario_rc" -ne 0 ]; then
+      break
+    fi
+  done
+  return "$_cw_scenario_rc"
+}
+
 # Nightly/manual failure scenarios (#19). Loaded after the core harness so
 # scenario modules can reuse its staging, Cycle, and evidence primitives.
+# Issue #20 entry scripts are executable scenarios, not sourceable modules;
+# skip them and the #20 helper files so they never run at source time.
 cw_cluster_load_scenarios() {
   _cw_scenario_loaded=
   for _cw_scenario_file in \
@@ -818,6 +864,14 @@ cw_cluster_load_scenarios() {
   done
   for _cw_scenario_file in "$CW_E2E_CLUSTER_DIR"/scenarios/*.sh; do
     [ -f "$_cw_scenario_file" ] || continue
+    case $_cw_scenario_file in
+      */bootstrap.sh | */lib.sh | */flows.sh | \
+        */sigterm-active-cycle.sh | */sigkill-lock-lease.sh | \
+        */cross-node-deploy-recovery.sh | */pre-issued-failure.sh | \
+        */post-apisix-pre-lock-release.sh)
+        continue
+        ;;
+    esac
     case " $_cw_scenario_loaded " in
       *" $_cw_scenario_file "*) continue ;;
     esac

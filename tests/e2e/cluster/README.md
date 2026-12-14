@@ -112,7 +112,6 @@ Evidence lives under `.e2e-evidence/cluster-<run-id>/` by default, outside
 key, sanitizes Compose logs, and removes any file containing a private-key
 block before writing the manifest. `down` removes only the run's Compose
 project and preserves the evidence.
-
 ## Nightly/manual failure scenarios (#19)
 
 `scenarios/` contains reusable failure-recovery scenarios. They are not part

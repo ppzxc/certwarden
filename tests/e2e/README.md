@@ -86,6 +86,23 @@ sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
 
+See `cluster/README.md` and `cluster/scenarios/README.md` for topology, ports,
+tiers, and evidence details.
+
+## Cluster interruption scenarios
+
+`cluster/scenarios/` adds issue #20 nightly/manual scenarios for SIGTERM lock
+release, SIGKILL lease survival, cross-Node deploy-only recovery, pre-issued
+failure, and the timing-sensitive post-APISIX-write kill window. See
+`cluster/README.md` and `cluster/scenarios/metadata.json`. Run them with:
+
+```sh
+sh tests/e2e/cluster/run.sh scenario <name>
+sh tests/e2e/cluster/run.sh scenario all
+```
+
+## Concurrent, renewal, and quorum scenarios
+
 `drive all` runs concurrent contention, a different-Node keep, context
 Cycles, DNS-01 renewal from a third Node, final propagation, and the PR-safe
 `etcd-one-member-down` scenario: quorum 2 survives one stopped etcd member,
@@ -94,6 +111,3 @@ Nightly/manual scenarios (`etcd-quorum-loss`, `etcd-rolling-restart`) are
 separate `drive` entries with per-scenario `.meta` tier files; they are not in
 the PR path. Scenario modules record per-Node rc/log roles, before/after
 fingerprints, issued metadata, and lock state.
-
-See `cluster/README.md` and `cluster/scenarios/README.md` for topology, ports,
-tiers, and evidence details.

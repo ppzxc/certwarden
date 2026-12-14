@@ -82,16 +82,28 @@ sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
 
-`drive` accepts `contention` (`concurrent-contention`), `keep`, `issuance`
-(`first-issuance`), `contexts`, `renewal` (`cluster-renewal`), `propagation`
-(`three-apisix-propagation`), `etcd-one-member-down`, `etcd-quorum-loss`,
-`etcd-rolling-restart`, `etcd-quorum-nightly`, and `all` (the default). The PR
-path runs contention, keep, contexts, renewal, propagation, and the one-member
-quorum check; quorum loss and rolling restart are nightly/manual scenarios
-with per-scenario `.meta` tier files. Evidence is written under
+`drive` accepts `contention` (`concurrent-contention`), `keep`
+(`cluster-keep`), `issuance` (`first-issuance`), `contexts`, `renewal`
+(`cluster-renewal`), `propagation` (`three-apisix-propagation`),
+`etcd-one-member-down` (PR-safe), `etcd-quorum-loss`, `etcd-rolling-restart`,
+`etcd-quorum-nightly`, and `all` (the default). The PR path runs contention,
+keep, contexts, renewal, propagation, and the one-member quorum check; quorum
+loss and rolling restart are nightly/manual scenarios with per-scenario
+`.meta` tier files. Evidence is written under
 `.e2e-evidence/cluster-<run-id>/` with per-Node Cycle logs and exit codes,
 per-APISIX serving Certificates and fingerprints, shared etcd
 membership/issued-copy/lock metadata, scenario role/result records, doctor
 output, and a manifest marked `simulation: true`. Private key material is
 redacted or removed before the manifest is written. `down` removes only the
 run's own Compose project and keeps the evidence.
+
+Issue #20 adds reusable interruption/recovery scenarios under
+`tests/e2e/cluster/scenarios/`. They use only external fault injection
+(detached `docker compose run`, `docker kill`, Admin keys, and a test-only
+Admin proxy) to prove SIGTERM lock release, SIGKILL lease survival,
+cross-Node deploy-only recovery, pre-issued-copy failure, and post-APISIX
+write convergence without duplicate issuance. Run one with
+`sh tests/e2e/cluster/run.sh scenario <name>` or all with `scenario all`.
+`scenarios/metadata.json` records nightly/manual tier, timeout, and timing
+sensitivity for the #23 matrix; all are non-PR and there is no competing
+nightly workflow.
