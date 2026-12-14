@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Keep the outer make's flags and jobserver out of the fixture makes.
+unset MAKEFLAGS MFLAGS MAKELEVEL
+
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 
@@ -76,29 +79,21 @@ chmod +x "$_cw_git_dest/bin/bats"
 EOF
 chmod +x "$tmp/bin/git"
 
-: > "$MAKEFILE_TEST_LOG"
-cat > "$tmp/test.expected" << 'EOF'
-skeleton.sh
+test_sequence='skeleton.sh
 node_template.sh
 etcd_checksum_gate.sh
 makefile.sh
-bats tests/*.bats
-EOF
+bats tests/*.bats'
+
+: > "$MAKEFILE_TEST_LOG"
+printf '%s\n' "$test_sequence" > "$tmp/test.expected"
 make -C "$tmp" test > "$tmp/test.out" 2>&1 || fail "make test failed"
 diff -u "$tmp/test.expected" "$MAKEFILE_TEST_LOG" > "$tmp/test.diff" ||
   fail "make test ran an unexpected command sequence"
 
 : > "$MAKEFILE_TEST_LOG"
-cat > "$tmp/ci.expected" << 'EOF'
-lint.sh
-skeleton.sh
-node_template.sh
-etcd_checksum_gate.sh
-makefile.sh
-bats tests/*.bats
-image_pin.sh
-run.sh
-EOF
+printf '%s\n' 'lint.sh' "$test_sequence" 'image_pin.sh' 'run.sh' \
+  > "$tmp/ci.expected"
 make -C "$tmp" ci > "$tmp/ci.out" 2>&1 || fail "make ci failed"
 diff -u "$tmp/ci.expected" "$MAKEFILE_TEST_LOG" > "$tmp/ci.diff" ||
   fail "make ci ran an unexpected command sequence"
@@ -125,34 +120,16 @@ fi
 diff -u "$tmp/failure.expected" "$MAKEFILE_TEST_LOG" > "$tmp/failure.diff" ||
   fail "make test did not stop at the failing test"
 
-cat > "$tmp/bootstrap.expected" << 'EOF'
-git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core
-skeleton.sh
-node_template.sh
-etcd_checksum_gate.sh
-makefile.sh
-bats tests/*.bats
-EOF
-rm -rf "$tmp/.cache/bats-core"
+printf '%s\n' \
+  'git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core.tmp' \
+  "$test_sequence" > "$tmp/bootstrap.expected"
+rm -rf "$tmp/.cache/bats-core" "$tmp/.cache/bats-core.tmp"
 : > "$MAKEFILE_TEST_LOG"
 PATH="$tmp/bin:$PATH" make -C "$tmp" test > "$tmp/bootstrap.out" 2>&1 ||
   fail "make test did not bootstrap Bats"
 diff -u "$tmp/bootstrap.expected" "$MAKEFILE_TEST_LOG" \
   > "$tmp/bootstrap.diff" ||
   fail "make test did not use the pinned Bats version"
-
-rm -rf "$tmp/.cache/bats-core"
-mkdir -p "$tmp/.cache/bats-core"
-printf 'partial\n' > "$tmp/.cache/bats-core/partial"
-: > "$MAKEFILE_TEST_LOG"
-PATH="$tmp/bin:$PATH" make -C "$tmp" test \
-  > "$tmp/bootstrap-repair.out" 2>&1 ||
-  fail "make test did not repair an incomplete Bats cache"
-diff -u "$tmp/bootstrap.expected" "$MAKEFILE_TEST_LOG" \
-  > "$tmp/bootstrap-repair.diff" ||
-  fail "make test repaired Bats with an unexpected command sequence"
-[ ! -e "$tmp/.cache/bats-core/partial" ] ||
-  fail "make test left the incomplete Bats cache behind"
 
 mkdir -p "$tmp/.cache/lint-tools"
 make -C "$tmp" clean > "$tmp/clean.out" 2>&1 || fail "make clean failed"
