@@ -352,62 +352,27 @@ _cw_deploy_issued_deploy() {
   return "$_cw_deploy_issued_apply_rc"
 }
 
-_cw_deploy_trim() {
-  printf '%s' "$1" | sed 's/^[ \t]*//; s/[ \t]*$//'
-}
-
-_cw_deploy_list_to_json() {
-  _cw_deploy_list=$1
-  case $_cw_deploy_list in
-    *'
-'*) return 2 ;;
-  esac
-  _cw_deploy_list_json=[]
-  _cw_deploy_list_rest=$_cw_deploy_list
-  while :; do
-    case $_cw_deploy_list_rest in
-      *,*)
-        _cw_deploy_list_item=${_cw_deploy_list_rest%%,*}
-        _cw_deploy_list_rest=${_cw_deploy_list_rest#*,}
-        _cw_deploy_list_more=1
-        ;;
-      *)
-        _cw_deploy_list_item=$_cw_deploy_list_rest
-        _cw_deploy_list_more=0
-        ;;
-    esac
-    _cw_deploy_list_item=$(_cw_deploy_trim "$_cw_deploy_list_item")
-    [ -n "$_cw_deploy_list_item" ] || return 2
-    _cw_deploy_list_json=$(printf '%s' "$_cw_deploy_list_json" | jq -c \
-      --arg item "$_cw_deploy_list_item" \
-      'if index($item) then .
-       else .+[$item] end' 2> /dev/null) || return 2
-    [ "$_cw_deploy_list_more" -eq 0 ] && break
-  done
-  printf '%s\n' "$_cw_deploy_list_json"
-}
-
 _cw_deploy_sni_json() {
   _cw_deploy_domains=${DOMAINS:-}
   case $_cw_deploy_domains in
     *'
 '*) return 2 ;;
   esac
-  _cw_deploy_domains_trimmed=$(_cw_deploy_trim "$_cw_deploy_domains")
+  _cw_deploy_domains_trimmed=$(_cw_list_trim "$_cw_deploy_domains")
   [ -n "$_cw_deploy_domains_trimmed" ] || return 2
-  _cw_deploy_domains_json=$(_cw_deploy_list_to_json "$_cw_deploy_domains") || return 2
+  _cw_deploy_domains_json=$(_cw_list_to_json "$_cw_deploy_domains") || return 2
 
   _cw_deploy_snis=${APISIX_SNIS:-}
   case $_cw_deploy_snis in
     *'
 '*) return 2 ;;
   esac
-  _cw_deploy_snis_trimmed=$(_cw_deploy_trim "$_cw_deploy_snis")
+  _cw_deploy_snis_trimmed=$(_cw_list_trim "$_cw_deploy_snis")
   if [ -z "$_cw_deploy_snis_trimmed" ]; then
     printf '%s\n' "$_cw_deploy_domains_json"
     return 0
   fi
-  _cw_deploy_list_to_json "$_cw_deploy_snis"
+  _cw_list_to_json "$_cw_deploy_snis"
 }
 
 _cw_deploy_admin_put_json() {

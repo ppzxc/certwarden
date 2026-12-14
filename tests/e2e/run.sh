@@ -165,11 +165,15 @@ cw_assert_no_cloudflare() {
 }
 
 cw_compose build certwarden
-cw_compose up -d etcd pebble challtestsrv apisix
+cw_compose up -d etcd pebble challtestsrv
 
 cw_wait_for etcd cw_check_etcd
 cw_wait_for challtestsrv cw_check_challtestsrv
 cw_wait_for Pebble cw_check_pebble
+
+# APISIX gives up after its startup etcd retries, so start it only after
+# the etcd endpoint is answering.
+cw_compose up -d apisix
 cw_wait_for APISIX cw_check_apisix
 
 cw_run_cycle "$CW_E2E_TMP/cycle-1.log"

@@ -10,29 +10,11 @@ _cw_acme_cleanup() {
 }
 
 _cw_acme_domains() {
-  _cw_acme_domains_input=${DOMAINS:-}
-  case $_cw_acme_domains_input in
-    *'
-'*) return 2 ;;
-  esac
-  printf '%s' "$_cw_acme_domains_input" | jq -Rr '
-    split(",")
-    | map(gsub("^[ \t]+|[ \t]+$"; ""))
-    | if length == 0 or any(. == "")
-      then error("empty Domain set")
-      else .
-      end
-    | reduce .[] as $domain ([];
-        if index($domain) then . else . + [$domain] end)
-    | .[]
-  ' 2> /dev/null
+  _cw_acme_domains_json=$(_cw_list_to_json "${DOMAINS:-}") || return 2
+  printf '%s' "$_cw_acme_domains_json" | jq -r '.[]'
 }
 
 _cw_acme_issue() {
-  case ${1:-} in
-    issue | renew) ;;
-    *) return 2 ;;
-  esac
   _cw_acme_cleanup
 
   if [ -z "${ACME_ACCOUNT_EMAIL:-}" ]; then

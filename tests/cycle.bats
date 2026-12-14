@@ -81,6 +81,27 @@ cw_test_lock_is_clear() {
   cw_test_lock_is_clear
 }
 
+@test "run-cycle: keep exits 2 when lock release fails" {
+  cw_test_admin_respond_serving_cert
+  REAL_ETCDCTL=$(command -v etcdctl)
+  export REAL_ETCDCTL
+  mkdir -p "$CW_CYCLE_TMP/fail-release-bin"
+  cat > "$CW_CYCLE_TMP/fail-release-bin/etcdctl" << 'EOF'
+#!/bin/sh
+case " $* " in
+  *" lease revoke "*) exit 1 ;;
+esac
+exec "$REAL_ETCDCTL" "$@"
+EOF
+  chmod +x "$CW_CYCLE_TMP/fail-release-bin/etcdctl"
+  PATH="$CW_CYCLE_TMP/fail-release-bin:$PATH"
+  export PATH
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  cw_test_lock_is_clear
+}
+
 @test "run-cycle: deploy-only needs no ACME settings and calls no ACME" {
   key=$'-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n'

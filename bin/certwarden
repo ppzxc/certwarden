@@ -66,11 +66,10 @@ fi
 
 case $action in
   keep | deployed)
-    exit 0
     ;;
   issue | renew)
     status=0
-    _cw_acme_issue "$action" || status=$?
+    _cw_acme_issue || status=$?
     if [ "$status" -ne 0 ]; then
       exit 2
     fi
