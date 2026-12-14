@@ -1,0 +1,6 @@
+name=etcd-rolling-restart
+tier=nightly
+manual=true
+drive=etcd-rolling-restart
+topology=single-host-3-node-simulation
+description=Restart etcd1, etcd2, and etcd3 one at a time; after each wait for health/quorum and run a successful write-required Cycle, ending with one fingerprint and a clear lock.

@@ -38,9 +38,10 @@ sh tests/e2e/cluster/run.sh all       # all of the above (default)
 `concurrent-cycles`), `keep` (`cluster-keep`), `issuance`
 (`first-issuance`, `initial-issuance`), `contexts` (`context-cycles`),
 `renewal` (`cluster-renewal`), `propagation`
-(`three-apisix-propagation`), and `all`. It never tears the environment
-down. `up` starts the long-running services only; Certwarden contexts run on
-demand through `docker compose run`.
+(`three-apisix-propagation`), `etcd-one-member-down`, `etcd-quorum-loss`,
+`etcd-rolling-restart`, `etcd-quorum-nightly`, and `all`. It never tears the
+environment down. `up` starts the long-running services only; Certwarden
+contexts run on demand through `docker compose run`.
 
 ## Scenarios
 
@@ -61,8 +62,29 @@ and `renewal`, so the three roles are always distinct. `keep` runs a
 different Node with `RENEW_THRESHOLD_DAYS=0`, blank ACME settings, and the
 read-only Admin key, so an accidental issuance or SSL write fails closed.
 It requires no ACME call, no SSL write, and no serving/issued fingerprint
-change. `all` runs `contention`, `keep`, `contexts`, `renewal`, and
-`propagation` in order.
+change. `all` runs `contention`, `keep`, `contexts`, `renewal`,
+`propagation`, and the PR-safe one-member etcd check in order.
+
+## Failure scenarios and tiers
+
+`scenarios/` also holds fault scenarios with per-scenario `.meta` files. The
+PR cluster core (`make test-e2e-cluster` / `drive all`) includes the fast
+`etcd-one-member-down` check: one etcd member is stopped, quorum 2 remains, a
+write-required Cycle renews, and all three APISIXes keep serving. Quorum loss
+and the rolling matrix stay out of the PR path.
+
+Nightly/manual scenarios are invoked explicitly (or together through
+`drive etcd-quorum-nightly`):
+
+- `etcd-quorum-loss`: two members stop, the Cycle exits nonzero before
+  ACME/issued-copy/Admin writes, the serving Certificate remains, and restored
+  members converge on the next Cycle.
+- `etcd-rolling-restart`: each etcd member is restarted one at a time with a
+  health/quorum wait and a successful write-required Cycle after each, ending
+  with one shared serving fingerprint and a clear lock.
+
+All fault injection is external Compose `stop`/`start`/`restart`. See
+`scenarios/README.md` for metadata schema and evidence layout.
 
 ## Evidence
 

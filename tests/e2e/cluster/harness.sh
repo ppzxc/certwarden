@@ -101,13 +101,16 @@ cw_manifest_extra() {
 }
 
 cw_etcdctl() {
-  cw_compose exec -T etcd1 etcdctl --endpoints=http://127.0.0.1:2379 "$@"
+  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
+    -f "$CW_E2E_COMPOSE_FILE" exec -T etcd1 \
+    etcdctl --endpoints=http://127.0.0.1:2379 "$@"
 }
 
 cw_etcdctl_member() {
   _cw_etcdctl_member_service=$1
   shift
-  cw_compose exec -T "$_cw_etcdctl_member_service" \
+  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
+    -f "$CW_E2E_COMPOSE_FILE" exec -T "$_cw_etcdctl_member_service" \
     etcdctl --endpoints=http://127.0.0.1:2379 "$@"
 }
 
@@ -124,7 +127,8 @@ cw_cluster_issued_recorded_at() {
 }
 
 cw_cluster_etcd_health_port() {
-  curl --silent --fail "http://127.0.0.1:$1/health" > /dev/null 2>&1
+  curl --silent --fail --connect-timeout 2 --max-time 5 \
+    "http://127.0.0.1:$1/health" > /dev/null 2>&1
 }
 
 cw_check_etcd() {
@@ -655,6 +659,10 @@ cw_feature_all() {
   cw_drive_one contexts cw_feature_cluster_contexts || return 1
   cw_drive_one renewal cw_feature_cluster_renewal || return 1
   cw_drive_one propagation cw_feature_cluster_propagation || return 1
+  # PR-safe fault check: one etcd member down keeps quorum 2 and serving.
+  # Quorum loss and rolling restart stay in the nightly/manual tier.
+  cw_drive_one etcd-one-member-down cw_scenario_etcd_one_member_down ||
+    return 1
 }
 
 cw_cmd_collect() {
@@ -750,6 +758,22 @@ cw_cmd_drive() {
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_propagation || _cw_cluster_drive_rc=$?
         ;;
+      etcd-one-member-down | one-member-down | quorum-one)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_one_member_down || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-quorum-loss | quorum-loss | two-members-down)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_quorum_loss || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-rolling-restart | rolling-restart | etcd-rolling)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_rolling_restart || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-quorum-nightly | quorum-nightly | etcd-failure-matrix)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_quorum_nightly || _cw_cluster_drive_rc=$?
+        ;;
       *)
         cw_fail "unknown feature $_cw_cluster_drive_feature"
         _cw_cluster_drive_rc=2
@@ -764,12 +788,13 @@ cw_cmd_drive() {
   return "$_cw_cluster_drive_rc"
 }
 
-# Reusable scenario modules live beside the cluster harness so later
-# failure/restart scenarios can share the same external observation seam.
+# Scenario modules define functions only; no fault is injected at source time.
+# Reusable modules share the same external observation seam.
 for _cw_cluster_scenario in \
   "$CW_E2E_CLUSTER_DIR/scenarios/common.sh" \
   "$CW_E2E_CLUSTER_DIR/scenarios/contention.sh" \
-  "$CW_E2E_CLUSTER_DIR/scenarios/renewal.sh"
+  "$CW_E2E_CLUSTER_DIR/scenarios/renewal.sh" \
+  "$CW_E2E_CLUSTER_DIR/scenarios/etcd-quorum.sh"
 do
   if [ -f "$_cw_cluster_scenario" ]; then
     # shellcheck disable=SC1090

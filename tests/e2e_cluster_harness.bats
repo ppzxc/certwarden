@@ -287,7 +287,7 @@ c" ]
   done
 }
 
-@test "cluster all drives contention, keep, contexts, renewal, propagation" {
+@test "cluster all drives contention, keep, contexts, renewal, propagation, one-member etcd" {
   cw_drive_one() {
     printf '%s\n' "$1" >> "$BATS_TEST_TMPDIR/features.log"
   }
@@ -297,7 +297,7 @@ c" ]
 
   [ "$status" -eq 0 ]
   printf '%s\n' contention keep contexts renewal propagation \
-    > "$BATS_TEST_TMPDIR/features.expected"
+    etcd-one-member-down > "$BATS_TEST_TMPDIR/features.expected"
   diff -u "$BATS_TEST_TMPDIR/features.expected" \
     "$BATS_TEST_TMPDIR/features.log"
 }
