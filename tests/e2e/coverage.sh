@@ -565,14 +565,16 @@ jq -n \
   printf '\n'
 
   printf '## Coverage matrix\n\n'
-  printf '| Scenario | Bats | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / LE staging |\n'
-  printf '| --- | --- | --- | --- | --- | --- |\n'
+  printf '| Scenario | Bats | Bats tests | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / LE staging |\n'
+  printf '| --- | --- | --- | --- | --- | --- | --- |\n'
   jq -r '. as $root |
     $root.tiers.bats.result as $bats_suite |
     $root.scenarios[] |
     (if ((.bats // []) | length) > 0 then $bats_suite
       else "unverified" end) as $bats_result |
-    "| \(.name) | \($bats_result) | "
+    (if ((.bats // []) | length) > 0 then (.bats | join(", "))
+      else "-" end) as $bats_tests |
+    "| \(.name) | \($bats_result) | \($bats_tests) | "
     + (if .layer == "single-node" then .result else "unverified" end)
     + " | "
     + (if .layer == "single-host-cluster-simulation" then .result else "unverified" end)
