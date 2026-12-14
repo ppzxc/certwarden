@@ -20,8 +20,13 @@ Stages:
   doctor   Read-only build, ownership, ports, Admin auth, etcd quorum,
            and all three APISIX readiness checks.
   drive    Run named features without implicit teardown:
-           issuance (first-issuance), contexts, propagation
-           (three-apisix-propagation), all.
+  drive    Run named features without implicit teardown:
+           contention (concurrent-contention), keep (cluster-keep),
+           issuance (first-issuance), contexts, renewal (cluster-renewal),
+           propagation (three-apisix-propagation),
+           etcd-one-member-down (PR-safe), etcd-quorum-loss,
+           etcd-rolling-restart, etcd-quorum-nightly, all.
+           all includes the PR-safe one-member check only.
   scenario Run an issue #20 interruption/recovery scenario by name, or all.
            Scenarios use external fault injection and keep evidence.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,

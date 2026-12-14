@@ -101,18 +101,34 @@ cw_manifest_extra() {
 }
 
 cw_etcdctl() {
-  cw_compose exec -T etcd1 etcdctl --endpoints=http://127.0.0.1:2379 "$@"
+  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
+    -f "$CW_E2E_COMPOSE_FILE" exec -T etcd1 \
+    etcdctl --endpoints=http://127.0.0.1:2379 "$@"
 }
 
 cw_etcdctl_member() {
   _cw_etcdctl_member_service=$1
   shift
-  cw_compose exec -T "$_cw_etcdctl_member_service" \
+  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
+    -f "$CW_E2E_COMPOSE_FILE" exec -T "$_cw_etcdctl_member_service" \
     etcdctl --endpoints=http://127.0.0.1:2379 "$@"
 }
 
+cw_cluster_issued_recorded_at() {
+  _cw_cluster_recorded_id=${1:-1}
+  _cw_cluster_recorded_json=$(cw_etcdctl get \
+    "/certwarden/issued/$_cw_cluster_recorded_id" \
+    --print-value-only 2> /dev/null) || return 1
+  [ -n "$_cw_cluster_recorded_json" ] || return 1
+  printf '%s' "$_cw_cluster_recorded_json" | jq -er '
+    if (.recorded_at | type) == "number" then .recorded_at
+    else error("recorded_at is unavailable") end
+  '
+}
+
 cw_cluster_etcd_health_port() {
-  curl --silent --fail "http://127.0.0.1:$1/health" > /dev/null 2>&1
+  curl --silent --fail --connect-timeout 2 --max-time 5 \
+    "http://127.0.0.1:$1/health" > /dev/null 2>&1
 }
 
 cw_check_etcd() {
@@ -172,6 +188,19 @@ cw_cluster_admin_request_for() {
   )
 }
 
+cw_cluster_ssl_update_time() {
+  _cw_cluster_update_port=$1
+  _cw_cluster_update_id=${2:-1}
+  _cw_cluster_update_json=$(cw_cluster_admin_request_for \
+    "$_cw_cluster_update_port" "$CW_E2E_ADMIN_KEY" \
+    "/apisix/admin/ssls/$_cw_cluster_update_id") || return 1
+  printf '%s' "$_cw_cluster_update_json" | jq -er '
+    if (.value.update_time | type) == "number"
+    then .value.update_time
+    else error("update_time is unavailable") end
+  '
+}
+
 cw_cluster_check_apisix_one() {
   _cw_cluster_check_apisix_code=$(cw_cluster_admin_status_for \
     "$1" "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls/1)
@@ -222,6 +251,18 @@ cw_cluster_fetch_cert() {
   )
 }
 
+cw_cluster_serving_fingerprint() {
+  _cw_cluster_serving_fp_port=$1
+  _cw_cluster_serving_fp_sni=$2
+  _cw_cluster_serving_fp_out=$3
+  cw_cluster_fetch_cert \
+    "$_cw_cluster_serving_fp_port" \
+    "$_cw_cluster_serving_fp_sni" \
+    "$_cw_cluster_serving_fp_out" || return 1
+  [ -s "$_cw_cluster_serving_fp_out" ] || return 1
+  cw_fingerprint "$_cw_cluster_serving_fp_out"
+}
+
 cw_cluster_wait_cert() {
   _cw_cluster_wait_port=$1
   _cw_cluster_wait_sni=$2
@@ -265,6 +306,28 @@ cw_cluster_assert_converged() {
       return 1
     fi
   done
+}
+
+cw_cluster_assert_empty() {
+  _cw_empty_issued=$(cw_etcdctl get --prefix \
+    /certwarden/issued --keys-only 2> /dev/null | sed '/^$/d') || return 1
+  [ -z "$_cw_empty_issued" ] || {
+    cw_fail "issued namespace is not empty before contention"
+    return 1
+  }
+  for _cw_empty_port in \
+    "$CW_E2E_APISIX1_ADMIN_PORT" \
+    "$CW_E2E_APISIX2_ADMIN_PORT" \
+    "$CW_E2E_APISIX3_ADMIN_PORT"
+  do
+    _cw_empty_code=$(cw_cluster_admin_status_for \
+      "$_cw_empty_port" "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls/1)
+    [ "$_cw_empty_code" = 404 ] || {
+      cw_fail "SSL resource already exists on Admin port $_cw_empty_port"
+      return 1
+    }
+  done
+  cw_assert_lock_clear
 }
 
 cw_cluster_assert_issued_namespace() {
@@ -591,9 +654,15 @@ cw_feature_cluster_propagation() {
 }
 
 cw_feature_all() {
-  cw_drive_one issuance cw_feature_cluster_issuance || return 1
+  cw_drive_one contention cw_feature_cluster_contention || return 1
+  cw_drive_one keep cw_feature_cluster_keep || return 1
   cw_drive_one contexts cw_feature_cluster_contexts || return 1
+  cw_drive_one renewal cw_feature_cluster_renewal || return 1
   cw_drive_one propagation cw_feature_cluster_propagation || return 1
+  # PR-safe fault check: one etcd member down keeps quorum 2 and serving.
+  # Quorum loss and rolling restart stay in the nightly/manual tier.
+  cw_drive_one etcd-one-member-down cw_scenario_etcd_one_member_down ||
+    return 1
 }
 
 cw_cmd_collect() {
@@ -669,13 +738,41 @@ cw_cmd_drive() {
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_issuance || _cw_cluster_drive_rc=$?
         ;;
+      contention | concurrent-contention | concurrent-cycles)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_feature_cluster_contention || _cw_cluster_drive_rc=$?
+        ;;
+      keep | cluster-keep)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_feature_cluster_keep || _cw_cluster_drive_rc=$?
+        ;;
       contexts | context-cycles)
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_contexts || _cw_cluster_drive_rc=$?
         ;;
+      renewal | cluster-renewal)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_feature_cluster_renewal || _cw_cluster_drive_rc=$?
+        ;;
       propagation | three-apisix-propagation)
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_propagation || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-one-member-down | one-member-down | quorum-one)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_one_member_down || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-quorum-loss | quorum-loss | two-members-down)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_quorum_loss || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-rolling-restart | rolling-restart | etcd-rolling)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_rolling_restart || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-quorum-nightly | quorum-nightly | etcd-failure-matrix)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_quorum_nightly || _cw_cluster_drive_rc=$?
         ;;
       *)
         cw_fail "unknown feature $_cw_cluster_drive_feature"
@@ -734,3 +831,18 @@ cw_cmd_scenario() {
   done
   return "$_cw_scenario_rc"
 }
+
+# Scenario modules define functions only; no fault is injected at source time.
+# Reusable modules share the same external observation seam.
+for _cw_cluster_scenario in \
+  "$CW_E2E_CLUSTER_DIR/scenarios/common.sh" \
+  "$CW_E2E_CLUSTER_DIR/scenarios/contention.sh" \
+  "$CW_E2E_CLUSTER_DIR/scenarios/renewal.sh" \
+  "$CW_E2E_CLUSTER_DIR/scenarios/etcd-quorum.sh"
+do
+  if [ -f "$_cw_cluster_scenario" ]; then
+    # shellcheck disable=SC1090
+    . "$_cw_cluster_scenario"
+  fi
+done
+unset _cw_cluster_scenario

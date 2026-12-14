@@ -82,14 +82,20 @@ sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
 
-`drive` accepts `issuance` (`first-issuance`), `contexts`, `propagation`
-(`three-apisix-propagation`), and `all` (the default). Evidence is written
-under `.e2e-evidence/cluster-<run-id>/` with per-Node Cycle logs and exit
-codes, per-APISIX serving Certificates and fingerprints, shared etcd
-membership/issued-copy/lock metadata, doctor output, and a manifest marked
-`simulation: true`. Private key material is redacted or removed before the
-manifest is written. `down` removes only the run's own Compose project and
-keeps the evidence.
+`drive` accepts `contention` (`concurrent-contention`), `keep`
+(`cluster-keep`), `issuance` (`first-issuance`), `contexts`, `renewal`
+(`cluster-renewal`), `propagation` (`three-apisix-propagation`),
+`etcd-one-member-down` (PR-safe), `etcd-quorum-loss`, `etcd-rolling-restart`,
+`etcd-quorum-nightly`, and `all` (the default). The PR path runs contention,
+keep, contexts, renewal, propagation, and the one-member quorum check; quorum
+loss and rolling restart are nightly/manual scenarios with per-scenario
+`.meta` tier files. Evidence is written under
+`.e2e-evidence/cluster-<run-id>/` with per-Node Cycle logs and exit codes,
+per-APISIX serving Certificates and fingerprints, shared etcd
+membership/issued-copy/lock metadata, scenario role/result records, doctor
+output, and a manifest marked `simulation: true`. Private key material is
+redacted or removed before the manifest is written. `down` removes only the
+run's own Compose project and keeps the evidence.
 
 Issue #20 adds reusable interruption/recovery scenarios under
 `tests/e2e/cluster/scenarios/`. They use only external fault injection
