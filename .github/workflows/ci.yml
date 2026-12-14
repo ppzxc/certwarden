@@ -46,32 +46,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Skeleton
-        run: sh tests/skeleton.sh
-
-      - name: Node template render
-        run: sh tests/node_template.sh
-
-      - name: etcd checksum gate
-        run: sh tests/etcd_checksum_gate.sh
-
-      - name: Install bats
-        run: git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core
-
-      - name: Leader claim
-        run: .cache/bats-core/bin/bats tests/lock_claim.bats
-
-      - name: Leader hold
-        run: .cache/bats-core/bin/bats tests/lock_hold.bats
-
-      - name: Leader fail
-        run: .cache/bats-core/bin/bats tests/lock_fail.bats
-
-      - name: SSL expiry and deployment
-        run: .cache/bats-core/bin/bats tests/deploy_expiry.bats
-
-      - name: Cycle assembly
-        run: .cache/bats-core/bin/bats tests/cycle.bats
+      - name: Test
+        run: make test
 
   image:
     name: image
@@ -85,7 +61,7 @@ jobs:
           submodules: true
 
       - name: Image pin
-        run: sh tests/image_pin.sh
+        run: make test-image
 
   e2e:
     name: e2e
@@ -99,4 +75,4 @@ jobs:
           submodules: true
 
       - name: Pebble Cycle issuance and renewal
-        run: sh tests/e2e/run.sh
+        run: make test-e2e
