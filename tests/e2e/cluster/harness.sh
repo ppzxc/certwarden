@@ -693,7 +693,7 @@ cw_cmd_drive() {
 
 cw_cmd_scenario() {
   if [ "$#" -eq 0 ]; then
-    cw_fail "usage: run.sh scenario <name|all>"
+    cw_fail "usage: run.sh scenario <name|all>" || true
     return 2
   fi
   _cw_scenario_names=
@@ -706,12 +706,12 @@ cw_cmd_scenario() {
   for _cw_scenario_name in $_cw_scenario_names; do
     case $_cw_scenario_name in
       '' | *[!a-z0-9-]*)
-        cw_fail "invalid scenario name $_cw_scenario_name"
+        cw_fail "invalid scenario name $_cw_scenario_name" || true
         return 2
         ;;
     esac
     if [ ! -x "$CW_E2E_CLUSTER_DIR/scenarios/$_cw_scenario_name.sh" ]; then
-      cw_fail "unknown scenario $_cw_scenario_name"
+      cw_fail "unknown scenario $_cw_scenario_name" || true
       return 2
     fi
   done

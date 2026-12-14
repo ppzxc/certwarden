@@ -87,3 +87,14 @@ sh tests/e2e/cluster/run.sh down
 ```
 
 See `cluster/README.md` for topology, ports, and evidence details.
+## Cluster interruption scenarios
+
+`cluster/scenarios/` adds issue #20 nightly/manual scenarios for SIGTERM lock
+release, SIGKILL lease survival, cross-Node deploy-only recovery, pre-issued
+failure, and the timing-sensitive post-APISIX-write kill window. See
+`cluster/README.md` and `cluster/scenarios/metadata.json`. Run them with:
+
+```sh
+sh tests/e2e/cluster/run.sh scenario <name>
+sh tests/e2e/cluster/run.sh scenario all
+```

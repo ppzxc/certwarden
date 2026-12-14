@@ -36,7 +36,7 @@ cw_scenario_sigterm_active_cycle() {
     -e DOMAINS="$_cw_sc_term_domain" \
     -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
     -e RENEW_THRESHOLD_DAYS=0 || return 1
-  if ! cw_scenario_wait_lock_held 30; then
+  if ! cw_scenario_wait_lock_held_for "$_cw_sc_term_scenario" s20-sigterm-a 30; then
     cw_scenario_cycle_signal "$_cw_sc_term_scenario" s20-sigterm-a KILL ||
       true
     cw_scenario_cycle_wait "$_cw_sc_term_scenario" s20-sigterm-a 10 || true
@@ -83,7 +83,7 @@ cw_scenario_sigkill_lock_lease() {
     -e DOMAINS="$_cw_sc_kill_domain" \
     -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
     -e RENEW_THRESHOLD_DAYS=0 || return 1
-  if ! cw_scenario_wait_lock_held 30; then
+  if ! cw_scenario_wait_lock_held_for "$_cw_sc_kill_scenario" s20-sigkill-a 30; then
     cw_scenario_cycle_signal "$_cw_sc_kill_scenario" s20-sigkill-a KILL ||
       true
     cw_scenario_cycle_wait "$_cw_sc_kill_scenario" s20-sigkill-a 10 || true
@@ -155,6 +155,13 @@ cw_scenario_cross_node_deploy_recovery() {
     -e DOMAINS="$_cw_sc_cross_domain" \
     -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
     -e RENEW_THRESHOLD_DAYS=0 || return 1
+  if ! cw_scenario_wait_lock_held_for \
+    "$_cw_sc_cross_scenario" s20-cross-a 30; then
+    cw_scenario_cycle_signal "$_cw_sc_cross_scenario" s20-cross-a KILL ||
+      true
+    cw_scenario_cycle_wait "$_cw_sc_cross_scenario" s20-cross-a 10 || true
+    return 1
+  fi
   if ! cw_scenario_wait_issued "$_cw_sc_cross_id" 120; then
     cw_scenario_cycle_signal "$_cw_sc_cross_scenario" s20-cross-a KILL ||
       true
@@ -178,13 +185,13 @@ cw_scenario_cross_node_deploy_recovery() {
   cw_scenario_lock_snapshot "$_cw_sc_cross_scenario" after-term || return 1
   cw_scenario_proxy_stop "$_cw_sc_cross_scenario" block-put
 
-  cw_compose stop pebble challtestsrv > /dev/null 2>&1 || return 1
+  cw_compose pause pebble challtestsrv > /dev/null 2>&1 || return 1
   _cw_sc_cross_recovery_rc=0
   cw_cluster_cycle b s20-cross-b \
     -e APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_cross_id \
     -e DOMAINS="$_cw_sc_cross_domain" \
     -e RENEW_THRESHOLD_DAYS=0 || _cw_sc_cross_recovery_rc=$?
-  cw_compose start pebble challtestsrv > /dev/null 2>&1 || true
+  cw_compose unpause pebble challtestsrv > /dev/null 2>&1 || true
   cw_wait_for Pebble cw_check_pebble || return 1
   cw_wait_for challtestsrv cw_check_challtestsrv || return 1
   [ "$_cw_sc_cross_recovery_rc" -eq 0 ] || {
@@ -217,6 +224,7 @@ cw_scenario_pre_issued_failure() {
     -e APISIX_ADMIN_URL=http://apisix1:9180/apisix/admin/ssls/$_cw_sc_pre_id \
     -e DOMAINS="$_cw_sc_pre_domain" \
     -e RENEW_THRESHOLD_DAYS=0 || return 1
+  cw_scenario_wait_issued "$_cw_sc_pre_id" 30 || return 1
   cw_scenario_assert_converged_id s20-pre-base \
     "$_cw_sc_pre_domain" "$_cw_sc_pre_id" "$_cw_sc_pre_domain" || return 1
   cw_scenario_snapshot_issued "$_cw_sc_pre_scenario" \
@@ -225,13 +233,13 @@ cw_scenario_pre_issued_failure() {
     "$CW_E2E_APISIX1_ADMIN_PORT" "$_cw_sc_pre_id") || return 1
   [ -n "$_cw_sc_pre_fp_before" ] || return 1
 
-  cw_compose stop pebble > /dev/null 2>&1 || return 1
+  cw_compose pause pebble > /dev/null 2>&1 || return 1
   _cw_sc_pre_fail_rc=0
   cw_cluster_cycle c s20-pre-fail \
     -e APISIX_ADMIN_URL=http://apisix3:9180/apisix/admin/ssls/$_cw_sc_pre_id \
     -e DOMAINS="$_cw_sc_pre_domain" \
     -e RENEW_THRESHOLD_DAYS=30 || _cw_sc_pre_fail_rc=$?
-  cw_compose start pebble > /dev/null 2>&1 || true
+  cw_compose unpause pebble > /dev/null 2>&1 || true
   cw_wait_for Pebble cw_check_pebble || return 1
   [ "$_cw_sc_pre_fail_rc" -ne 0 ] || {
     cw_fail "CA-failure Cycle unexpectedly succeeded"
@@ -275,6 +283,13 @@ cw_scenario_post_apisix_pre_lock_release() {
     -e DOMAINS="$_cw_sc_post_domain" \
     -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
     -e RENEW_THRESHOLD_DAYS=0 || return 1
+  if ! cw_scenario_wait_lock_held_for \
+    "$_cw_sc_post_scenario" s20-post-a 30; then
+    cw_scenario_cycle_signal "$_cw_sc_post_scenario" s20-post-a KILL ||
+      true
+    cw_scenario_cycle_wait "$_cw_sc_post_scenario" s20-post-a 10 || true
+    return 1
+  fi
   if ! cw_scenario_wait_ssl "$_cw_sc_post_id" \
     "$CW_E2E_APISIX1_ADMIN_PORT" 120 > \
     "$(cw_scenario_dir "$_cw_sc_post_scenario")/written-fingerprint.txt"

@@ -5,7 +5,7 @@
 # simulation: single-host-3-node-simulation
 # An external Admin proxy blocks PUT after the issued-copy write. The Cycle is
 # terminated, Admin is restored, and a different Node performs deploy-only
-# recovery with Pebble and challtestsrv stopped.
+# recovery with Pebble and challtestsrv paused.
 set -eu
 CW_SCENARIO_NAME=cross-node-deploy-recovery
 CW_SCENARIO_TIER=nightly

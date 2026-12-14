@@ -22,6 +22,7 @@ _cw_scenario_exit_trap() {
   _cw_scenario_status=$?
   trap - EXIT INT TERM
   cw_scenario_emergency_cleanup "$CW_SCENARIO_NAME" || true
+  cw_scenario_serial_unlock || true
   exit "$_cw_scenario_status"
 }
 trap _cw_scenario_exit_trap EXIT
@@ -29,6 +30,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cw_scenario_require_run || exit 1
+cw_scenario_serial_lock || exit 1
 cw_scenario_begin \
   "$CW_SCENARIO_NAME" \
   "$CW_SCENARIO_TIER" \

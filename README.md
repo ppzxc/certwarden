@@ -90,3 +90,14 @@ membership/issued-copy/lock metadata, doctor output, and a manifest marked
 `simulation: true`. Private key material is redacted or removed before the
 manifest is written. `down` removes only the run's own Compose project and
 keeps the evidence.
+
+Issue #20 adds reusable interruption/recovery scenarios under
+`tests/e2e/cluster/scenarios/`. They use only external fault injection
+(detached `docker compose run`, `docker kill`, Admin keys, and a test-only
+Admin proxy) to prove SIGTERM lock release, SIGKILL lease survival,
+cross-Node deploy-only recovery, pre-issued-copy failure, and post-APISIX
+write convergence without duplicate issuance. Run one with
+`sh tests/e2e/cluster/run.sh scenario <name>` or all with `scenario all`.
+`scenarios/metadata.json` records nightly/manual tier, timeout, and timing
+sensitivity for the #23 matrix; all are non-PR and there is no competing
+nightly workflow.

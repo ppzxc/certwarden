@@ -35,8 +35,8 @@
       "timing_sensitive": false,
       "timeout_seconds": 300,
       "expected_seconds": 90,
-      "faults": ["admin-proxy-block-put", "sigterm", "ca-dns-stop"],
-      "description": "An externally blocked Admin PUT leaves an issued copy; a different Node performs deploy-only recovery with ACME stopped."
+      "faults": ["admin-proxy-block-put", "sigterm", "ca-dns-pause"],
+      "description": "An externally blocked Admin PUT leaves an issued copy; a different Node performs deploy-only recovery with ACME paused."
     },
     {
       "name": "pre-issued-failure",
@@ -46,8 +46,8 @@
       "timing_sensitive": false,
       "timeout_seconds": 300,
       "expected_seconds": 120,
-      "faults": ["ca-stop"],
-      "description": "A CA failure before the issued-copy write leaves the existing SSL resource and issued copy unchanged."
+      "faults": ["ca-pause"],
+      "description": "A paused CA before the issued-copy write leaves the existing SSL resource and issued copy unchanged."
     },
     {
       "name": "post-apisix-pre-lock-release",

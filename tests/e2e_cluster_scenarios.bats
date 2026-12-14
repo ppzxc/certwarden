@@ -359,3 +359,17 @@ PY
   [ "$output" = 201 ]
   cw_scenario_proxy_stop proxytest hold-response
 }
+@test "scenario serial lock is idempotent and releases" {
+  CW_E2E_STATE_DIR=$BATS_TEST_TMPDIR/serial-state
+  export CW_E2E_STATE_DIR
+  mkdir -p "$CW_E2E_STATE_DIR"
+
+  cw_scenario_serial_lock
+  [ "${CW_SCENARIO_SERIAL_HELD:-0}" = 1 ]
+  [ -f "$CW_E2E_STATE_DIR/scenario.lock" ]
+  cw_scenario_serial_lock
+  [ "${CW_SCENARIO_SERIAL_HELD:-0}" = 1 ]
+
+  cw_scenario_serial_unlock
+  [ "${CW_SCENARIO_SERIAL_HELD:-0}" = 0 ]
+}

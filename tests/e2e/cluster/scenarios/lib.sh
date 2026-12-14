@@ -37,6 +37,37 @@ cw_scenario_require_run() {
   fi
 }
 
+# Scenarios share one cluster lock key and one set of SSL ids, so concurrent
+# scenario invocations must serialize. The lock is held for the whole scenario
+# process and released by the kernel on exit (including signals).
+cw_scenario_serial_lock() {
+  if [ "${CW_SCENARIO_SERIAL_HELD:-0}" = 1 ]; then
+    return 0
+  fi
+  if ! command -v flock > /dev/null 2>&1; then
+    cw_log "flock unavailable; scenario serialization disabled"
+    return 0
+  fi
+  mkdir -p "$CW_E2E_STATE_DIR"
+  _cw_sc_serial_file=$CW_E2E_STATE_DIR/scenario.lock
+  exec 9> "$_cw_sc_serial_file" || return 1
+  if ! command flock -x -w "${CW_SCENARIO_LOCK_TIMEOUT:-900}" 9; then
+    cw_fail "timed out waiting for another scenario to finish"
+    return 1
+  fi
+  CW_SCENARIO_SERIAL_HELD=1
+  export CW_SCENARIO_SERIAL_HELD
+}
+
+cw_scenario_serial_unlock() {
+  if [ "${CW_SCENARIO_SERIAL_HELD:-0}" != 1 ]; then
+    return 0
+  fi
+  flock -u 9 2> /dev/null || true
+  CW_SCENARIO_SERIAL_HELD=0
+  export CW_SCENARIO_SERIAL_HELD
+}
+
 cw_scenario_container_name() {
   printf '%s-%s\n' "$CW_E2E_PROJECT" "$1"
 }
@@ -102,8 +133,9 @@ cw_scenario_cycle_running() {
   _cw_sc_running_container=$(cat \
     "$_cw_sc_running_dir/$_cw_sc_running_name.container" 2> /dev/null || true)
   [ -n "$_cw_sc_running_container" ] || return 1
-  [ "$(docker inspect --format '{{.State.Running}}' \
-    "$_cw_sc_running_container" 2> /dev/null || true)" = true ]
+  _cw_sc_running_state=$(docker inspect --format '{{.State.Running}}' \
+    "$_cw_sc_running_container" 2> /dev/null || true)
+  [ "$_cw_sc_running_state" = true ]
 }
 
 cw_scenario_cycle_wait() {
@@ -165,6 +197,63 @@ cw_scenario_cycle_rc() {
 
 cw_scenario_lock_value() {
   cw_etcdctl get /locks/certwarden --print-value-only 2> /dev/null || true
+}
+
+cw_scenario_container_host_prefix() {
+  _cw_sc_host_scenario=$1
+  _cw_sc_host_name=$2
+  _cw_sc_host_dir=$(cw_scenario_dir "$_cw_sc_host_scenario")
+  _cw_sc_host_id=$(head -n 1 "$_cw_sc_host_dir/$_cw_sc_host_name.container-id" 2> /dev/null || true)
+  [ -n "$_cw_sc_host_id" ] || return 1
+  printf '%s
+' "$(printf '%s' "$_cw_sc_host_id" | cut -c1-12)"
+}
+
+cw_scenario_assert_lock_owned_by() {
+  _cw_sc_owner_scenario=$1
+  _cw_sc_owner_name=$2
+  _cw_sc_owner_prefix=$(cw_scenario_container_host_prefix "$_cw_sc_owner_scenario" "$_cw_sc_owner_name") || return 1
+  _cw_sc_owner_marker=$(cw_scenario_lock_value)
+  case $_cw_sc_owner_marker in
+    "$_cw_sc_owner_prefix "*)
+      return 0
+      ;;
+    '')
+      cw_fail "lock is clear; expected $_cw_sc_owner_name to hold it"
+      return 1
+      ;;
+    *)
+      cw_fail "lock is held by another Cycle ($_cw_sc_owner_marker), not $_cw_sc_owner_name"
+      return 1
+      ;;
+  esac
+}
+
+cw_scenario_wait_lock_held_for() {
+  _cw_sc_wait_for_scenario=$1
+  _cw_sc_wait_for_name=$2
+  _cw_sc_wait_for_timeout=$3
+  _cw_sc_wait_for_prefix=$(cw_scenario_container_host_prefix "$_cw_sc_wait_for_scenario" "$_cw_sc_wait_for_name") || return 1
+  _cw_sc_wait_for_i=0
+  _cw_sc_wait_for_max=$((_cw_sc_wait_for_timeout * 5))
+  while [ "$_cw_sc_wait_for_i" -lt "$_cw_sc_wait_for_max" ]; do
+    _cw_sc_wait_for_marker=$(cw_scenario_lock_value)
+    case $_cw_sc_wait_for_marker in
+      "$_cw_sc_wait_for_prefix "*)
+        return 0
+        ;;
+      '')
+        ;;
+      *)
+        cw_fail "lock is held by another Cycle ($_cw_sc_wait_for_marker), not $_cw_sc_wait_for_name"
+        return 1
+        ;;
+    esac
+    _cw_sc_wait_for_i=$((_cw_sc_wait_for_i + 1))
+    sleep 0.2
+  done
+  cw_fail "lock was not acquired by $_cw_sc_wait_for_name within ${_cw_sc_wait_for_timeout}s"
+  return 1
 }
 
 cw_scenario_wait_lock_held() {
@@ -466,7 +555,7 @@ cw_scenario_proxy_start() {
     --port-file "$_cw_sc_proxy_port_file" \
     --release-file "$_cw_sc_proxy_release" \
     --log "$_cw_sc_proxy_log" \
-    > "$_cw_sc_proxy_out" 2>&1 &
+    9>&- > "$_cw_sc_proxy_out" 2>&1 &
   _cw_sc_proxy_pid=$!
   printf '%s\n' "$_cw_sc_proxy_pid" > "$_cw_sc_proxy_pid_file"
   _cw_sc_proxy_i=0
@@ -610,10 +699,31 @@ cw_scenario_emergency_cleanup() {
     "$_cw_sc_emerg_dir"/lock-*.lease-hex; do
     [ -f "$_cw_sc_emerg_lease_file" ] || continue
     _cw_sc_emerg_lease=$(cat "$_cw_sc_emerg_lease_file" 2> /dev/null || true)
-    if [ -n "$_cw_sc_emerg_lease" ] && [ "$_cw_sc_emerg_lease" != 0 ]; then
+    if [ -z "$_cw_sc_emerg_lease" ] || [ "$_cw_sc_emerg_lease" = 0 ]; then
+      continue
+    fi
+    # Never revoke another scenario's lease: only clean up a lease whose
+    # lock marker belongs to a container started by this scenario.
+    _cw_sc_emerg_lock_json=${_cw_sc_emerg_lease_file%.lease-hex}.json
+    _cw_sc_emerg_marker=$(jq -r '.marker // empty' \
+      "$_cw_sc_emerg_lock_json" 2> /dev/null || true)
+    _cw_sc_emerg_owner=${_cw_sc_emerg_marker%% *}
+    _cw_sc_emerg_owned=false
+    for _cw_sc_emerg_id_file in "$_cw_sc_emerg_dir"/*.container-id; do
+      [ -f "$_cw_sc_emerg_id_file" ] || continue
+      _cw_sc_emerg_prefix=$(head -n 1 "$_cw_sc_emerg_id_file" 2> /dev/null |
+        cut -c1-12)
+      if [ -n "$_cw_sc_emerg_prefix" ] &&
+        [ "$_cw_sc_emerg_owner" = "$_cw_sc_emerg_prefix" ]; then
+        _cw_sc_emerg_owned=true
+        break
+      fi
+    done
+    if [ "$_cw_sc_emerg_owned" = true ]; then
       cw_etcdctl lease revoke "$_cw_sc_emerg_lease" > /dev/null 2>&1 || true
     fi
   done
+  cw_compose unpause pebble challtestsrv > /dev/null 2>&1 || true
   cw_compose start pebble challtestsrv > /dev/null 2>&1 || true
 }
 

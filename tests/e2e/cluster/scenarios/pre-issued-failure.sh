@@ -3,8 +3,8 @@
 # issue: 20
 # timing-sensitive: false
 # simulation: single-host-3-node-simulation
-# A CA failure before the issued-copy write leaves the existing issued copy and
-# SSL resource unchanged.
+# A paused CA failure before the issued-copy write leaves the existing issued
+# copy and SSL resource unchanged.
 set -eu
 CW_SCENARIO_NAME=pre-issued-failure
 CW_SCENARIO_TIER=nightly
