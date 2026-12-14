@@ -16,7 +16,8 @@ Stages:
   up       Build and start this run's Compose project.
   doctor   Read-only build, ownership, port, auth, and readiness report.
   drive    Run named features without implicit teardown:
-           issuance (first-issuance), renewal, recovery (deploy-recovery), all.
+           issuance (first-issuance), renewal, recovery (deploy-recovery),
+           keep, restart-process, recreate-preserve, reinit-volumes, all.
   collect  Save serving Certificates, issued-copy metadata, lock, doctor,
            APISIX/etcd state, and a manifest under the run's evidence dir.
   down     Remove only this run's Compose resources; keep evidence.
