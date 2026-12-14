@@ -1,0 +1,78 @@
+#!/bin/sh
+# Static contract for #19 failure-recovery scenarios and their tier metadata.
+# Scenario behavior is exercised through the cluster E2E seam; this file keeps
+# the scenario/entry-point/metadata/fault-injection boundary explicit.
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+fail() {
+  printf 'cluster scenarios: %s\n' "$*" >&2
+  exit 1
+}
+
+scenario_dir=$root/tests/e2e/cluster/scenarios
+[ -d "$scenario_dir" ] || fail "missing $scenario_dir"
+
+for name in apisix-failure ca-dns-failure; do
+  function_name=$(printf '%s' "$name" | tr '-' '_')
+  script=$scenario_dir/$name.sh
+  metadata=$scenario_dir/$name.tier.json
+  [ -f "$script" ] || fail "missing $script"
+  [ -f "$metadata" ] || fail "missing $metadata"
+
+  jq -e --arg name "$name" '
+    .schema == 1
+    and .scenario == $name
+    and .issue == 19
+    and .tier == "nightly"
+    and .manual == true
+    and .topology == "single-host-3-node-simulation"
+    and .simulation == true
+    and (.entrypoints | type == "array" and length > 0)
+    and (.entrypoints | any(.[]; contains("run.sh drive")))
+    and (.dependencies | type == "array" and length > 0)
+  ' "$metadata" > /dev/null || fail "$name has invalid tier metadata"
+
+  grep -q "^cw_scenario_${function_name}()" "$script" ||
+    fail "$name does not expose its scenario entry function"
+  grep -q 'cw_cluster_cycle' "$script" ||
+    fail "$name does not drive the real run-cycle CLI"
+  grep -Eq 'cw_compose (stop|start|restart)' "$script" ||
+    fail "$name does not use external Compose fault injection"
+  grep -q 'cw_scenario_assert_unchanged' "$script" ||
+    fail "$name does not assert the no-partial-write invariant"
+  grep -q 'cw_scenario_result' "$script" ||
+    fail "$name does not write a scenario result"
+  grep -q 'private_key_scan' "$script" ||
+    fail "$name does not record the private-key scan expectation"
+
+  if grep -Eq 'curl[^\n]*(-X[[:space:]]*(PUT|POST|DELETE)|--request[[:space:]]*(PUT|POST|DELETE))' \
+    "$script"; then
+    fail "$name writes through Admin instead of the Cycle"
+  fi
+  if grep -Eq 'etcdctl[[:space:]]+(put|del)|_cw_deploy_|acme\.sh[[:space:]]+--issue|docker[[:space:]]+(kill|pause)' \
+    "$script"; then
+    fail "$name mutates product internals"
+  fi
+done
+
+for metadata in "$scenario_dir"/*.tier.json; do
+  [ -f "$metadata" ] || continue
+  name=$(basename "$metadata" .tier.json)
+  [ -f "$scenario_dir/$name.sh" ] ||
+    fail "$metadata has no matching scenario script"
+done
+
+grep -q 'apisix-failure' "$root/tests/e2e/cluster/run.sh" ||
+  fail "run.sh help does not mention apisix-failure"
+grep -q 'ca-dns-failure' "$root/tests/e2e/cluster/run.sh" ||
+  fail "run.sh help does not mention ca-dns-failure"
+grep -q 'scenarios/\*\.sh' "$root/tests/e2e/cluster/harness.sh" ||
+  fail "cluster harness does not load scenario modules"
+grep -q 'scenarios/\*\.tier.json' \
+  "$root/tests/e2e/cluster/scenarios/README.md" ||
+  fail "scenario docs do not describe tier metadata"
+
+printf '%s\n' 'cluster scenarios ok'

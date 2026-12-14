@@ -21,7 +21,8 @@ Stages:
            and all three APISIX readiness checks.
   drive    Run named features without implicit teardown:
            issuance (first-issuance), contexts, propagation
-           (three-apisix-propagation), all.
+           (three-apisix-propagation), all, plus nightly/manual
+           apisix-failure, ca-dns-failure, failure-recovery.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.
@@ -34,6 +35,9 @@ Environment:
   CW_E2E_STATE_DIR       Run state directory (default: evidence/cluster-state).
   CW_E2E_PROJECT         Compose project (default: per-run cluster project).
   CW_E2E_*_PORT          Host port overrides for every published port.
+
+Nightly/manual scenarios (#19) are documented in scenarios/README.md and
+carry per-scenario *.tier.json metadata for #23 aggregation.
 EOF
 }
 

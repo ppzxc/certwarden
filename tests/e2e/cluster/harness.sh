@@ -10,11 +10,12 @@ CW_E2E_EVIDENCE_ROOT=${CW_E2E_EVIDENCE_ROOT:-$CW_E2E_ROOT/.e2e-evidence}
 CW_E2E_STATE_DIR=${CW_E2E_STATE_DIR:-$CW_E2E_EVIDENCE_ROOT/cluster-state}
 CW_E2E_RUN_POINTER=${CW_E2E_RUN_POINTER:-$CW_E2E_EVIDENCE_ROOT/cluster-current}
 CW_E2E_RUN_PREFIX=${CW_E2E_RUN_PREFIX:-cluster-}
+CW_E2E_SCENARIO_DIR=${CW_E2E_SCENARIO_DIR:-$CW_E2E_CLUSTER_DIR/scenarios}
 CW_E2E_TOPOLOGY=${CW_E2E_TOPOLOGY:-single-host-3-node-simulation}
 CW_E2E_SIMULATION=${CW_E2E_SIMULATION:-true}
 export CW_E2E_ROOT CW_E2E_DIR CW_E2E_CLUSTER_DIR CW_E2E_COMPOSE_FILE
 export CW_E2E_EVIDENCE_ROOT CW_E2E_STATE_DIR CW_E2E_RUN_POINTER
-export CW_E2E_RUN_PREFIX CW_E2E_TOPOLOGY CW_E2E_SIMULATION
+export CW_E2E_RUN_PREFIX CW_E2E_SCENARIO_DIR CW_E2E_TOPOLOGY CW_E2E_SIMULATION
 
 cw_cluster_defaults() {
   CW_E2E_PEBBLE_PORT=${CW_E2E_PEBBLE_PORT:-34000}
@@ -677,6 +678,18 @@ cw_cmd_drive() {
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_propagation || _cw_cluster_drive_rc=$?
         ;;
+      apisix-failure | apisix-restart)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_apisix_failure || _cw_cluster_drive_rc=$?
+        ;;
+      ca-dns-failure | ca-dns | dependency-failure)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_ca_dns_failure || _cw_cluster_drive_rc=$?
+        ;;
+      failure-recovery | nightly-failures)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_failure_recovery || _cw_cluster_drive_rc=$?
+        ;;
       *)
         cw_fail "unknown feature $_cw_cluster_drive_feature"
         _cw_cluster_drive_rc=2
@@ -690,3 +703,23 @@ cw_cmd_drive() {
   cw_manifest_write "$_cw_cluster_drive_rc" drive || true
   return "$_cw_cluster_drive_rc"
 }
+
+# Nightly/manual failure scenarios (#19). Loaded after the core harness so
+# scenario modules can reuse its staging, Cycle, and evidence primitives.
+cw_cluster_load_scenarios() {
+  for _cw_scenario_file in \
+    "$CW_E2E_CLUSTER_DIR"/scenarios/common.sh \
+    "$CW_E2E_CLUSTER_DIR"/scenarios/*.sh
+  do
+    [ -f "$_cw_scenario_file" ] || continue
+    case $_cw_scenario_file in
+      */common.sh) ;;
+      *)
+        # shellcheck disable=SC1090
+        . "$_cw_scenario_file"
+        ;;
+    esac
+  done
+}
+
+cw_cluster_load_scenarios
