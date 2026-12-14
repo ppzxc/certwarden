@@ -38,7 +38,7 @@ Chosen option: "같은 etcd의 `/certwarden/issued/<ssl-id>`에 개인키와 ful
 
 ### Confirmation
 
-* 배포 실패를 주입한 다음 **Cycle**이 ACME를 호출하지 않고 **SSL resource**를 갱신한다.
+* 배포 실패를 주입한 다음 **Cycle**이 ACME를 호출하지 않고 **SSL resource**를 갱신한다. 이 확인은 #4의 `run-cycle` 통합에서 수행한다.
 * **SSL resource**가 404이고 발급본이 있으면 발급 없이 배포만 한다.
 * 갱신 여부 판단은 `validity_end`만 읽는다.
 

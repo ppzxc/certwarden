@@ -1,11 +1,18 @@
 #!/bin/sh
-_cw_deploy_admin_timeout_value() {
-  _cw_deploy_timeout=${APISIX_ADMIN_TIMEOUT_SECONDS:-10}
-  case $_cw_deploy_timeout in
+_cw_deploy_decimal_normalize() {
+  _cw_deploy_decimal_input=$1
+  case $_cw_deploy_decimal_input in
     '' | *[!0-9]*) return 2 ;;
   esac
-  _cw_deploy_timeout_nonzero=$(printf '%s' "$_cw_deploy_timeout" | sed 's/^0*//')
-  [ -n "$_cw_deploy_timeout_nonzero" ] || return 2
+  _cw_deploy_decimal_output=$(printf '%s' "$_cw_deploy_decimal_input" | sed 's/^0*//')
+  [ -n "$_cw_deploy_decimal_output" ] || _cw_deploy_decimal_output=0
+  printf '%s\n' "$_cw_deploy_decimal_output"
+}
+
+_cw_deploy_admin_timeout_value() {
+  _cw_deploy_timeout=$(_cw_deploy_decimal_normalize \
+    "${APISIX_ADMIN_TIMEOUT_SECONDS:-10}") || return 2
+  [ "$_cw_deploy_timeout" -gt 0 ] || return 2
   printf '%s\n' "$_cw_deploy_timeout"
 }
 
@@ -49,9 +56,8 @@ _cw_deploy_validity_end_from_json() {
     else error("validity_end is unavailable")
     end
   ' 2> /dev/null) || return 2
-  case $_cw_deploy_validity_end in
-    '' | *[!0-9]*) return 2 ;;
-  esac
+  _cw_deploy_validity_end=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_validity_end") || return 2
   printf '%s\n' "$_cw_deploy_validity_end"
 }
 
@@ -132,24 +138,22 @@ _cw_deploy_issued_load() {
 }
 
 _cw_deploy_threshold_seconds() {
-  _cw_deploy_threshold_days=${RENEW_THRESHOLD_DAYS:-30}
-  case $_cw_deploy_threshold_days in
-    '' | *[!0-9]*) return 2 ;;
-  esac
+  _cw_deploy_threshold_days=$(_cw_deploy_decimal_normalize \
+    "${RENEW_THRESHOLD_DAYS:-30}") || return 2
   printf '%s\n' "$((_cw_deploy_threshold_days * 86400))"
 }
 
 _cw_deploy_renew_due() {
   _cw_deploy_due_end=$(_cw_deploy_validity_end_from_json "$1") || return 2
   _cw_deploy_due_now=$(_cw_now_epoch) || return 2
-  case $_cw_deploy_due_now in
-    '' | *[!0-9]*) return 2 ;;
-  esac
+  _cw_deploy_due_now=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_due_now") || return 2
   _cw_deploy_due_threshold=$(_cw_deploy_threshold_seconds) || return 2
   [ $((_cw_deploy_due_end - _cw_deploy_due_now)) -le "$_cw_deploy_due_threshold" ]
 }
 
 cw_deploy_get_expiry_epoch() {
+  _cw_deploy_ssl_id > /dev/null || return 2
   _cw_deploy_expiry_body=$(_cw_deploy_admin_get) || return $?
   _cw_deploy_validity_end_from_json "$_cw_deploy_expiry_body"
 }
@@ -157,6 +161,7 @@ cw_deploy_get_expiry_epoch() {
 cw_deploy_reconcile() {
   _cw_deploy_threshold_seconds > /dev/null || return 2
   _cw_deploy_sni_json > /dev/null || return 2
+  _cw_deploy_ssl_id > /dev/null || return 2
   _cw_deploy_reconcile_rc=0
   _cw_deploy_reconcile_body=$(_cw_deploy_admin_get) || _cw_deploy_reconcile_rc=$?
   _cw_deploy_reconcile_issued_rc=0
@@ -183,13 +188,13 @@ cw_deploy_reconcile() {
       "$_cw_deploy_issued_json" recorded_at) || return 2
     _cw_deploy_reconcile_update=$(_cw_deploy_update_time_from_json \
       "$_cw_deploy_reconcile_body") || return 2
-    _cw_deploy_reconcile_order=0
+    _cw_deploy_reconcile_compare_rc=0
     [ "$_cw_deploy_reconcile_recorded" -gt "$_cw_deploy_reconcile_update" ] ||
-      _cw_deploy_reconcile_order=$?
-    if [ "$_cw_deploy_reconcile_order" -gt 1 ]; then
+      _cw_deploy_reconcile_compare_rc=$?
+    if [ "$_cw_deploy_reconcile_compare_rc" -gt 1 ]; then
       return 2
     fi
-    if [ "$_cw_deploy_reconcile_order" -eq 0 ]; then
+    if [ "$_cw_deploy_reconcile_compare_rc" -eq 0 ]; then
       _cw_deploy_issued_deploy || return 2
       printf '%s\n' deployed
       return 0
@@ -256,9 +261,8 @@ _cw_deploy_json_integer_field() {
     else error("missing integer field")
     end
   ' 2> /dev/null) || return 2
-  case $_cw_deploy_integer in
-    '' | *[!0-9]*) return 2 ;;
-  esac
+  _cw_deploy_integer=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_integer") || return 2
   printf '%s\n' "$_cw_deploy_integer"
 }
 
@@ -273,9 +277,8 @@ _cw_deploy_update_time_from_json() {
     else error("update_time is unavailable")
     end
   ' 2> /dev/null) || return 2
-  case $_cw_deploy_update_time in
-    '' | *[!0-9]*) return 2 ;;
-  esac
+  _cw_deploy_update_time=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_update_time") || return 2
   printf '%s\n' "$_cw_deploy_update_time"
 }
 
@@ -411,6 +414,7 @@ cw_deploy_apply() {
   if [ "$#" -ne 2 ] || [ ! -s "$1" ] || [ ! -s "$2" ]; then
     return 2
   fi
+  _cw_deploy_ssl_id > /dev/null || return 2
   _cw_deploy_apply_snis=$(_cw_deploy_sni_json) || return 2
   _cw_deploy_apply_body=$(jq -cn \
     --rawfile key "$1" \
@@ -431,9 +435,8 @@ cw_deploy_publish() {
   _cw_deploy_sni_json > /dev/null || return 2
   _cw_deploy_publish_id=$(_cw_deploy_ssl_id) || return 2
   _cw_deploy_publish_now=$(_cw_now_epoch) || return 2
-  case $_cw_deploy_publish_now in
-    '' | *[!0-9]*) return 2 ;;
-  esac
+  _cw_deploy_publish_now=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_publish_now") || return 2
   _cw_deploy_publish_json=$(jq -cn \
     --rawfile key "$1" \
     --rawfile fullchain "$2" \
