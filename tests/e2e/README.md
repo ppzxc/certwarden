@@ -15,7 +15,28 @@ sh tests/e2e/run.sh all                # up, doctor, drive all, collect, down
 
 `make test-e2e` still runs `all`. `drive` accepts `issuance`
 (`first-issuance`, `initial-issuance`), `renewal`, `recovery`
-(`deploy-recovery`), and `all`. It never tears the environment down.
+(`deploy-recovery`), `keep`, `restart-process`, `recreate-preserve`,
+`reinit-volumes`, and `all`. It never tears the environment down.
+
+The persistence scenarios prove different restart semantics:
+
+- `keep` runs a real `run-cycle` with `RENEW_THRESHOLD_DAYS=0`, blank ACME
+  settings, and the read-only Admin key. It fails unless ACME is not invoked,
+  no SSL write is attempted, the serving fingerprint, issued-copy
+  `recorded_at`, APISIX SSL `update_time`, and released lock are unchanged.
+- `restart-process` runs `docker compose restart` for etcd then APISIX. The
+  container IDs must stay the same while the serving Certificate, issued copy,
+  and SSL resource survive; a keep Cycle must not reissue.
+- `recreate-preserve` runs `docker compose up -d --force-recreate` for etcd then
+  APISIX. Container IDs must change while named volumes and all state survive;
+  a keep Cycle must not reissue.
+- `reinit-volumes` runs `docker compose down -v`, verifies the old containers,
+  volumes, SSL resource, and issued copy are gone, starts again, and proves the
+  next Cycle is a fresh first issuance with a new fingerprint and issuance time.
+
+`all` runs issuance, renewal, keep, process restart, volume-preserving recreate,
+volume-deleting reinitialization, and deploy-only recovery. The test etcd data
+lives on the named `etcd-data` volume so restarts preserve it.
 
 ## Isolation
 
@@ -35,6 +56,9 @@ Evidence lives in `.e2e-evidence/<run-id>` by default, outside `make clean`'s
 - `certificates/`: serving Certificates, SHA-256 fingerprints, metadata
 - `issued/`: issued-copy metadata (lengths, fingerprint, lease, timestamps)
 - `locks/`, `doctor/`, `apisix/`, `etcd/`, `features/`, `up/`, `down/`
+- `persistence/`: before/after fingerprints, issued `recorded_at`, APISIX SSL
+  `update_time`, container IDs, volumes, restart/recreate/reinit logs, and
+  per-scenario result JSON
 - `security/private-key-scan.txt`: proof that private-key blocks were removed
 - `manifest.json`: run ID, project, ports, cycle results, doctor result, and
   SHA-256 for every evidence file
