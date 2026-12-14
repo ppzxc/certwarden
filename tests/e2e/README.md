@@ -1,0 +1,47 @@
+# Single-Node E2E harness
+
+`run.sh` keeps the original one-shot E2E as `all` and exposes the same
+journey as separate stages:
+
+```sh
+sh tests/e2e/run.sh up                 # build and start this run's Compose project
+sh tests/e2e/run.sh doctor             # read-only build/ownership/port/auth/readiness
+sh tests/e2e/run.sh drive all          # first issuance, renewal, deploy-only recovery
+sh tests/e2e/run.sh drive issuance     # one named feature, no implicit teardown
+sh tests/e2e/run.sh collect            # write evidence and the manifest
+sh tests/e2e/run.sh down               # remove only this run's Compose resources
+sh tests/e2e/run.sh all                # up, doctor, drive all, collect, down
+```
+
+`make test-e2e` still runs `all`. `drive` accepts `issuance`
+(`first-issuance`, `initial-issuance`), `renewal`, `recovery`
+(`deploy-recovery`), and `all`. It never tears the environment down.
+
+## Isolation
+
+Each `up` creates a run ID, a Compose project named
+`certwarden-e2e-<run-id>`, and a per-run evidence directory. Host ports are
+parameterized with `CW_E2E_*_PORT` (defaults are the original ports). `up`
+refuses to adopt a Compose project it does not own, and `down` only removes
+the project recorded in the run state. A second `down` is a no-op.
+
+## Evidence
+
+Evidence lives in `.e2e-evidence/<run-id>` by default, outside `make clean`'s
+`.cache` scope. Set `CW_E2E_EVIDENCE_ROOT`, `CW_E2E_STATE_DIR`,
+`CW_E2E_RUN_ID`, or `CW_E2E_RUN_DIR` to relocate it. A run records:
+
+- `cycles/`: real `run-cycle` logs and exit codes
+- `certificates/`: serving Certificates, SHA-256 fingerprints, metadata
+- `issued/`: issued-copy metadata (lengths, fingerprint, lease, timestamps)
+- `locks/`, `doctor/`, `apisix/`, `etcd/`, `features/`, `up/`, `down/`
+- `security/private-key-scan.txt`: proof that private-key blocks were removed
+- `manifest.json`: run ID, project, ports, cycle results, doctor result, and
+  SHA-256 for every evidence file
+
+Private-key blocks are redacted from logs and any file containing one is
+removed before the manifest is written. APISIX Admin responses are reduced to
+metadata, so neither the APISIX key nor the issued-copy key is stored.
+
+CI uploads `.e2e-evidence/` with `if: always()`, so failed runs keep the same
+evidence as successful runs.
