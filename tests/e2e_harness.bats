@@ -387,6 +387,101 @@ EOF
   esac
 }
 
+@test "keep cycle blanks ACME and uses a zero renewal threshold" {
+  cw_run_cycle() {
+    printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/keep-cycle.args"
+    return 0
+  }
+
+  run cw_run_cycle_keep keep-test
+
+  [ "$status" -eq 0 ]
+  grep -Fx 'RENEW_THRESHOLD_DAYS=0' "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'ACME_ACCOUNT_EMAIL=' "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'ACME_SERVER=' "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'APISIX_ADMIN_KEY=e2e-viewer-key' \
+    "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'keep-test' "$BATS_TEST_TMPDIR/keep-cycle.args"
+}
+
+@test "preserved state comparison accepts equal snapshots and rejects changes" {
+  mkdir -p "$CW_E2E_RUN_DIR/persistence"
+  cat > "$CW_E2E_RUN_DIR/persistence/before.json" << 'JSON'
+{"serving_sha256":"AA:BB","issued_recorded_at":100,"ssl_update_time":200}
+JSON
+  cat > "$CW_E2E_RUN_DIR/persistence/after.json" << 'JSON'
+{"serving_sha256":"AA:BB","issued_recorded_at":100,"ssl_update_time":200}
+JSON
+
+  run cw_assert_snapshot_preserved \
+    "$CW_E2E_RUN_DIR/persistence/before.json" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  [ "$status" -eq 0 ]
+
+  jq '.serving_sha256 = "CC:DD"' \
+    "$CW_E2E_RUN_DIR/persistence/after.json" \
+    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+  mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  run cw_assert_snapshot_preserved \
+    "$CW_E2E_RUN_DIR/persistence/before.json" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  [ "$status" -ne 0 ]
+  case $output in
+    *fingerprint*) ;;
+    *) return 1 ;;
+  esac
+
+  jq '.serving_sha256 = "AA:BB" | .issued_recorded_at = 101' \
+    "$CW_E2E_RUN_DIR/persistence/after.json" \
+    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+  mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  run cw_assert_snapshot_preserved \
+    "$CW_E2E_RUN_DIR/persistence/before.json" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  [ "$status" -ne 0 ]
+  case $output in
+    *issued*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "reinitialized state requires a new fingerprint and issuance time" {
+  mkdir -p "$CW_E2E_RUN_DIR/persistence"
+  cat > "$CW_E2E_RUN_DIR/persistence/before.json" << 'JSON'
+{"serving_sha256":"AA:BB","issued_recorded_at":100,"ssl_update_time":200}
+JSON
+  cat > "$CW_E2E_RUN_DIR/persistence/after.json" << 'JSON'
+{"serving_sha256":"CC:DD","issued_recorded_at":101,"ssl_update_time":300}
+JSON
+
+  run cw_assert_snapshot_reinitialized \
+    "$CW_E2E_RUN_DIR/persistence/before.json" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  [ "$status" -eq 0 ]
+
+  jq '.serving_sha256 = "AA:BB"' \
+    "$CW_E2E_RUN_DIR/persistence/after.json" \
+    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+  mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  run cw_assert_snapshot_reinitialized \
+    "$CW_E2E_RUN_DIR/persistence/before.json" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  [ "$status" -ne 0 ]
+
+  jq '.serving_sha256 = "CC:DD" | .issued_recorded_at = 100' \
+    "$CW_E2E_RUN_DIR/persistence/after.json" \
+    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+  mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  run cw_assert_snapshot_reinitialized \
+    "$CW_E2E_RUN_DIR/persistence/before.json" \
+    "$CW_E2E_RUN_DIR/persistence/after.json"
+  [ "$status" -ne 0 ]
+}
+
 @test "doctor is read-only and records its result" {
   CW_E2E_OWNED=1
   CW_E2E_STARTED=1

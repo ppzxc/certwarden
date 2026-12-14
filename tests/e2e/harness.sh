@@ -179,7 +179,7 @@ cw_run_new() {
     "$CW_E2E_RUN_DIR/locks" "$CW_E2E_RUN_DIR/doctor" \
     "$CW_E2E_RUN_DIR/apisix" "$CW_E2E_RUN_DIR/etcd" \
     "$CW_E2E_RUN_DIR/logs" "$CW_E2E_RUN_DIR/down" \
-    "$CW_E2E_RUN_DIR/up"
+    "$CW_E2E_RUN_DIR/up" "$CW_E2E_RUN_DIR/persistence"
   mkdir -p "$CW_E2E_EVIDENCE_ROOT"
   _cw_run_pointer=${CW_E2E_RUN_POINTER:-$CW_E2E_EVIDENCE_ROOT/current}
   printf '%s\n' "$CW_E2E_RUN_DIR" > "$_cw_run_pointer.tmp"
@@ -441,6 +441,29 @@ cw_run_cycle() {
   return "$_cw_cycle_rc"
 }
 
+# A keep Cycle must not need ACME or write access. Blank ACME settings make an
+# accidental issue/renew fail instead of silently reaching the CA, and the
+# read-only Admin key makes an accidental SSL write fail.
+cw_run_cycle_keep() {
+  _cw_keep_name=$1
+  shift
+  cw_run_cycle "$_cw_keep_name" \
+    -e RENEW_THRESHOLD_DAYS=0 \
+    -e ACME_ACCOUNT_EMAIL= \
+    -e ACME_SERVER= \
+    -e APISIX_ADMIN_KEY=e2e-viewer-key \
+    "$@"
+}
+
+cw_assert_no_acme_log() {
+  _cw_no_acme_log=$1
+  if grep -Eq 'dns_cf|dns_challtestsrv|acme\.sh|ACME_ACCOUNT_EMAIL|ACME_SERVER' \
+    "$_cw_no_acme_log" 2> /dev/null; then
+    cw_fail "ACME was invoked during a keep Cycle"
+    return 1
+  fi
+}
+
 cw_record_cert() {
   _cw_cert_name=$1
   _cw_cert_pem=$2
@@ -545,6 +568,164 @@ cw_record_apisix() {
     jq -n --arg id "$_cw_apisix_id" \
       '{id: $id, present: false}' \
       > "$CW_E2E_RUN_DIR/apisix/ssl-$_cw_apisix_id.json"
+  fi
+}
+
+cw_service_container_id() {
+  cw_compose ps -q "$1" 2> /dev/null | sed '/^$/d' | head -n 1
+}
+
+cw_service_started_at() {
+  _cw_started_id=$(cw_service_container_id "$1")
+  [ -n "$_cw_started_id" ] || return 1
+  docker inspect --format '{{.State.StartedAt}}' "$_cw_started_id" 2> /dev/null
+}
+
+cw_project_volumes() {
+  docker volume ls \
+    --filter "label=com.docker.compose.project=$CW_E2E_PROJECT" \
+    --format '{{.Name}}' 2> /dev/null | sed '/^$/d' | sort
+}
+
+cw_state_snapshot() {
+  _cw_snapshot_name=$1
+  _cw_snapshot_dir=$CW_E2E_RUN_DIR/persistence
+  mkdir -p "$_cw_snapshot_dir" "$CW_E2E_TMP"
+  _cw_snapshot_cert=$CW_E2E_TMP/snapshot-$_cw_snapshot_name.pem
+  _cw_snapshot_fp=
+  if cw_fetch_cert alpha.certwarden.test "$_cw_snapshot_cert" &&
+    [ -s "$_cw_snapshot_cert" ]; then
+    _cw_snapshot_fp=$(cw_fingerprint "$_cw_snapshot_cert" 2> /dev/null || true)
+    cw_record_cert "snapshot-$_cw_snapshot_name" "$_cw_snapshot_cert" || true
+  fi
+  _cw_snapshot_issued_json=$(cw_etcdctl get \
+    /certwarden/issued/1 --print-value-only 2> /dev/null || true)
+  _cw_snapshot_recorded=0
+  if [ -n "$_cw_snapshot_issued_json" ]; then
+    _cw_snapshot_recorded=$(printf '%s' "$_cw_snapshot_issued_json" |
+      jq -r '.recorded_at // 0' 2> /dev/null || printf '0')
+    cw_record_issued 1 || true
+  fi
+  _cw_snapshot_ssl_json=$(cw_admin_request "$CW_E2E_ADMIN_KEY" \
+    /apisix/admin/ssls/1 2> /dev/null || true)
+  _cw_snapshot_ssl_present=false
+  _cw_snapshot_update=0
+  if [ -n "$_cw_snapshot_ssl_json" ]; then
+    _cw_snapshot_ssl_present=true
+    _cw_snapshot_update=$(printf '%s' "$_cw_snapshot_ssl_json" |
+      jq -r '.value.update_time // 0' 2> /dev/null || printf '0')
+    cw_record_apisix 1 || true
+  fi
+  _cw_snapshot_etcd_id=$(cw_service_container_id etcd || true)
+  _cw_snapshot_apisix_id=$(cw_service_container_id apisix || true)
+  _cw_snapshot_etcd_started=$(cw_service_started_at etcd || true)
+  _cw_snapshot_apisix_started=$(cw_service_started_at apisix || true)
+  _cw_snapshot_volumes=$(cw_project_volumes |
+    jq -Rsc 'split("\n") | map(select(length > 0))' 2> /dev/null ||
+    printf '[]')
+  jq -n \
+    --arg name "$_cw_snapshot_name" \
+    --arg observed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg serving_sha256 "$_cw_snapshot_fp" \
+    --argjson issued_recorded_at "${_cw_snapshot_recorded:-0}" \
+    --argjson ssl_present "$_cw_snapshot_ssl_present" \
+    --argjson ssl_update_time "${_cw_snapshot_update:-0}" \
+    --arg etcd_container "$_cw_snapshot_etcd_id" \
+    --arg apisix_container "$_cw_snapshot_apisix_id" \
+    --arg etcd_started_at "$_cw_snapshot_etcd_started" \
+    --arg apisix_started_at "$_cw_snapshot_apisix_started" \
+    --argjson volumes "$_cw_snapshot_volumes" \
+    '{
+      name: $name,
+      observed_at: $observed_at,
+      serving_sha256: $serving_sha256,
+      issued_recorded_at: $issued_recorded_at,
+      ssl_present: $ssl_present,
+      ssl_update_time: $ssl_update_time,
+      etcd_container: $etcd_container,
+      apisix_container: $apisix_container,
+      etcd_started_at: $etcd_started_at,
+      apisix_started_at: $apisix_started_at,
+      volumes: $volumes
+    }' > "$_cw_snapshot_dir/$_cw_snapshot_name.json"
+}
+
+cw_snapshot_field() {
+  jq -r "$2 // empty" "$1" 2> /dev/null
+}
+
+cw_assert_snapshot_preserved() {
+  _cw_preserve_before=$1
+  _cw_preserve_after=$2
+  if [ ! -f "$_cw_preserve_before" ] || [ ! -f "$_cw_preserve_after" ]; then
+    cw_fail "state snapshot is missing"
+    return 1
+  fi
+  _cw_preserve_before_fp=$(cw_snapshot_field "$_cw_preserve_before" \
+    .serving_sha256)
+  _cw_preserve_after_fp=$(cw_snapshot_field "$_cw_preserve_after" \
+    .serving_sha256)
+  if [ -z "$_cw_preserve_before_fp" ] ||
+    [ "$_cw_preserve_before_fp" != "$_cw_preserve_after_fp" ]; then
+    cw_fail "serving Certificate fingerprint changed"
+    return 1
+  fi
+  _cw_preserve_before_issued=$(cw_snapshot_field "$_cw_preserve_before" \
+    .issued_recorded_at)
+  _cw_preserve_after_issued=$(cw_snapshot_field "$_cw_preserve_after" \
+    .issued_recorded_at)
+  if [ -z "$_cw_preserve_before_issued" ] ||
+    [ "$_cw_preserve_before_issued" != "$_cw_preserve_after_issued" ]; then
+    cw_fail "issued copy recorded_at changed"
+    return 1
+  fi
+  _cw_preserve_before_update=$(cw_snapshot_field "$_cw_preserve_before" \
+    .ssl_update_time)
+  _cw_preserve_after_update=$(cw_snapshot_field "$_cw_preserve_after" \
+    .ssl_update_time)
+  if [ -z "$_cw_preserve_before_update" ] ||
+    [ -z "$_cw_preserve_after_update" ] ||
+    [ "$_cw_preserve_before_update" = 0 ] ||
+    [ "$_cw_preserve_after_update" = 0 ] ||
+    [ "$_cw_preserve_before_update" != "$_cw_preserve_after_update" ]; then
+    cw_fail "SSL resource update_time changed (Admin write)"
+    return 1
+  fi
+}
+
+cw_assert_snapshot_reinitialized() {
+  _cw_reinit_before=$1
+  _cw_reinit_after=$2
+  if [ ! -f "$_cw_reinit_before" ] || [ ! -f "$_cw_reinit_after" ]; then
+    cw_fail "state snapshot is missing"
+    return 1
+  fi
+  _cw_reinit_before_fp=$(cw_snapshot_field "$_cw_reinit_before" \
+    .serving_sha256)
+  _cw_reinit_after_fp=$(cw_snapshot_field "$_cw_reinit_after" \
+    .serving_sha256)
+  if [ -z "$_cw_reinit_before_fp" ] || [ -z "$_cw_reinit_after_fp" ] ||
+    [ "$_cw_reinit_before_fp" = "$_cw_reinit_after_fp" ]; then
+    cw_fail "serving Certificate fingerprint did not change"
+    return 1
+  fi
+  _cw_reinit_before_issued=$(cw_snapshot_field "$_cw_reinit_before" \
+    .issued_recorded_at)
+  _cw_reinit_after_issued=$(cw_snapshot_field "$_cw_reinit_after" \
+    .issued_recorded_at)
+  case $_cw_reinit_before_issued in
+    '' | *[!0-9]*)
+      cw_fail "issued copy recorded_at is invalid"; return 1
+      ;;
+  esac
+  case $_cw_reinit_after_issued in
+    '' | *[!0-9]*)
+      cw_fail "issued copy recorded_at is invalid"; return 1
+      ;;
+  esac
+  if [ "$_cw_reinit_after_issued" -le "$_cw_reinit_before_issued" ]; then
+    cw_fail "issued copy recorded_at did not advance"
+    return 1
   fi
 }
 
@@ -1024,6 +1205,410 @@ cw_feature_recovery() {
   cw_record_lock
 }
 
+cw_ensure_serving() {
+  _cw_ensure_cert=$CW_E2E_TMP/ensure-serving.pem
+  mkdir -p "$CW_E2E_TMP"
+  if cw_fetch_cert alpha.certwarden.test "$_cw_ensure_cert" &&
+    [ -s "$_cw_ensure_cert" ] &&
+    openssl x509 -in "$_cw_ensure_cert" -noout \
+      -checkhost alpha.certwarden.test > /dev/null 2>&1; then
+    _cw_ensure_issued=$(cw_etcdctl get \
+      /certwarden/issued/1 --print-value-only 2> /dev/null || true)
+    [ -n "$_cw_ensure_issued" ] && return 0
+  fi
+  cw_feature_issuance
+}
+
+cw_run_keep_check() {
+  _cw_keep_check_name=$1
+  _cw_keep_check_before=$2
+  case $_cw_keep_check_before in
+    */*) ;;
+    *) _cw_keep_check_before=$CW_E2E_RUN_DIR/persistence/$_cw_keep_check_before.json ;;
+  esac
+  _cw_keep_check_rc=0
+  cw_run_cycle_keep "$_cw_keep_check_name" || _cw_keep_check_rc=$?
+  _cw_keep_check_log=$CW_E2E_RUN_DIR/cycles/$_cw_keep_check_name.log
+  _cw_keep_check_acme=false
+  if ! cw_assert_no_acme_log "$_cw_keep_check_log"; then
+    _cw_keep_check_acme=true
+  fi
+  _cw_keep_check_lock=false
+  if cw_assert_lock_clear; then
+    _cw_keep_check_lock=true
+  fi
+  _cw_keep_check_issued_valid=false
+  if cw_assert_issued_copy 1; then
+    _cw_keep_check_issued_valid=true
+  fi
+  _cw_keep_check_cert=false
+  if cw_wait_cert alpha.certwarden.test \
+    "$CW_E2E_TMP/$_cw_keep_check_name.pem"; then
+    _cw_keep_check_cert=true
+  fi
+  cw_state_snapshot "$_cw_keep_check_name-after" || return 1
+  _cw_keep_check_after=$CW_E2E_RUN_DIR/persistence/$_cw_keep_check_name-after.json
+  _cw_keep_check_before_fp=$(cw_snapshot_field \
+    "$_cw_keep_check_before" .serving_sha256)
+  _cw_keep_check_after_fp=$(cw_snapshot_field \
+    "$_cw_keep_check_after" .serving_sha256)
+  _cw_keep_check_fp_same=false
+  if [ -n "$_cw_keep_check_before_fp" ] &&
+    [ "$_cw_keep_check_before_fp" = "$_cw_keep_check_after_fp" ]; then
+    _cw_keep_check_fp_same=true
+  fi
+  _cw_keep_check_before_issued=$(cw_snapshot_field \
+    "$_cw_keep_check_before" .issued_recorded_at)
+  _cw_keep_check_after_issued=$(cw_snapshot_field \
+    "$_cw_keep_check_after" .issued_recorded_at)
+  _cw_keep_check_issued_same=false
+  if [ -n "$_cw_keep_check_before_issued" ] &&
+    [ "$_cw_keep_check_before_issued" = "$_cw_keep_check_after_issued" ]; then
+    _cw_keep_check_issued_same=true
+  fi
+  _cw_keep_check_before_update=$(cw_snapshot_field \
+    "$_cw_keep_check_before" .ssl_update_time)
+  _cw_keep_check_after_update=$(cw_snapshot_field \
+    "$_cw_keep_check_after" .ssl_update_time)
+  _cw_keep_check_update_same=false
+  if [ -n "$_cw_keep_check_before_update" ] &&
+    [ "$_cw_keep_check_before_update" != 0 ] &&
+    [ "$_cw_keep_check_before_update" = "$_cw_keep_check_after_update" ]; then
+    _cw_keep_check_update_same=true
+  fi
+  _cw_keep_check_preserved=false
+  if cw_assert_snapshot_preserved \
+    "$_cw_keep_check_before" "$_cw_keep_check_after"; then
+    _cw_keep_check_preserved=true
+  fi
+  cw_record_issued 1 || true
+  cw_record_lock || true
+  _cw_keep_check_result=failure
+  if [ "$_cw_keep_check_rc" -eq 0 ] &&
+    [ "$_cw_keep_check_acme" = false ] &&
+    [ "$_cw_keep_check_lock" = true ] &&
+    [ "$_cw_keep_check_issued_valid" = true ] &&
+    [ "$_cw_keep_check_cert" = true ] &&
+    [ "$_cw_keep_check_preserved" = true ]; then
+    _cw_keep_check_result=success
+  fi
+  jq -n \
+    --arg name "$_cw_keep_check_name" \
+    --arg result "$_cw_keep_check_result" \
+    --argjson cycle_rc "$_cw_keep_check_rc" \
+    --argjson acme_invoked "$_cw_keep_check_acme" \
+    --argjson lock_clear "$_cw_keep_check_lock" \
+    --argjson issued_copy_valid "$_cw_keep_check_issued_valid" \
+    --argjson serving_certificate "$_cw_keep_check_cert" \
+    --argjson fingerprint_unchanged "$_cw_keep_check_fp_same" \
+    --argjson issued_recorded_at_unchanged "$_cw_keep_check_issued_same" \
+    --argjson ssl_update_time_unchanged "$_cw_keep_check_update_same" \
+    '{
+      name: $name,
+      result: $result,
+      cycle_rc: $cycle_rc,
+      acme_invoked: $acme_invoked,
+      lock_clear: $lock_clear,
+      issued_copy_valid: $issued_copy_valid,
+      serving_certificate: $serving_certificate,
+      fingerprint_unchanged: $fingerprint_unchanged,
+      issued_recorded_at_unchanged: $issued_recorded_at_unchanged,
+      ssl_update_time_unchanged: $ssl_update_time_unchanged
+    }' > "$CW_E2E_RUN_DIR/persistence/$_cw_keep_check_name-result.json"
+  [ "$_cw_keep_check_result" = success ]
+}
+
+cw_feature_keep() {
+  cw_ensure_serving || return 1
+  cw_state_snapshot keep-before || return 1
+  cw_run_keep_check keep keep-before
+}
+
+cw_feature_restart_process() {
+  cw_ensure_serving || return 1
+  cw_state_snapshot process-before || return 1
+  _cw_process_before=$CW_E2E_RUN_DIR/persistence/process-before.json
+  _cw_process_before_etcd=$(cw_snapshot_field "$_cw_process_before" \
+    .etcd_container)
+  _cw_process_before_apisix=$(cw_snapshot_field "$_cw_process_before" \
+    .apisix_container)
+  _cw_process_before_volumes=$(cw_project_volumes)
+  _cw_process_log=$CW_E2E_RUN_DIR/persistence/process-restart.log
+  : > "$_cw_process_log"
+  _cw_process_rc=0
+  cw_compose restart etcd >> "$_cw_process_log" 2>&1 || _cw_process_rc=$?
+  cat "$_cw_process_log"
+  if [ "$_cw_process_rc" -eq 0 ]; then
+    cw_wait_for etcd cw_check_etcd || _cw_process_rc=$?
+  fi
+  if [ "$_cw_process_rc" -eq 0 ]; then
+    cw_compose restart apisix >> "$_cw_process_log" 2>&1 ||
+      _cw_process_rc=$?
+    cat "$_cw_process_log"
+  fi
+  if [ "$_cw_process_rc" -eq 0 ]; then
+    cw_wait_for APISIX cw_check_apisix || _cw_process_rc=$?
+  fi
+  if [ "$_cw_process_rc" -ne 0 ]; then
+    return "$_cw_process_rc"
+  fi
+  cw_wait_cert alpha.certwarden.test "$CW_E2E_TMP/process-restart.pem" ||
+    return 1
+  cw_state_snapshot process-after || return 1
+  _cw_process_after=$CW_E2E_RUN_DIR/persistence/process-after.json
+  _cw_process_after_etcd=$(cw_snapshot_field "$_cw_process_after" \
+    .etcd_container)
+  _cw_process_after_apisix=$(cw_snapshot_field "$_cw_process_after" \
+    .apisix_container)
+  _cw_process_after_volumes=$(cw_project_volumes)
+  _cw_process_ids_same=false
+  if [ -n "$_cw_process_before_etcd" ] &&
+    [ "$_cw_process_before_etcd" = "$_cw_process_after_etcd" ] &&
+    [ -n "$_cw_process_before_apisix" ] &&
+    [ "$_cw_process_before_apisix" = "$_cw_process_after_apisix" ]; then
+    _cw_process_ids_same=true
+  fi
+  _cw_process_volumes_same=false
+  if [ -n "$_cw_process_before_volumes" ] &&
+    [ "$_cw_process_before_volumes" = "$_cw_process_after_volumes" ]; then
+    _cw_process_volumes_same=true
+  fi
+  _cw_process_preserved=false
+  if cw_assert_snapshot_preserved \
+    "$_cw_process_before" "$_cw_process_after"; then
+    _cw_process_preserved=true
+  fi
+  _cw_process_keep_rc=0
+  cw_run_keep_check keep-after-process-restart "$_cw_process_after" ||
+    _cw_process_keep_rc=$?
+  _cw_process_result=failure
+  if [ "$_cw_process_ids_same" = true ] &&
+    [ "$_cw_process_volumes_same" = true ] &&
+    [ "$_cw_process_preserved" = true ] &&
+    [ "$_cw_process_keep_rc" -eq 0 ]; then
+    _cw_process_result=success
+  fi
+  jq -n \
+    --arg result "$_cw_process_result" \
+    --argjson restart_rc "$_cw_process_rc" \
+    --argjson container_ids_unchanged "$_cw_process_ids_same" \
+    --argjson volumes_preserved "$_cw_process_volumes_same" \
+    --argjson state_preserved "$_cw_process_preserved" \
+    --argjson keep_cycle_rc "$_cw_process_keep_rc" \
+    '{
+      name: "restart-process",
+      result: $result,
+      restart_rc: $restart_rc,
+      container_ids_unchanged: $container_ids_unchanged,
+      volumes_preserved: $volumes_preserved,
+      state_preserved: $state_preserved,
+      keep_cycle_rc: $keep_cycle_rc
+    }' > "$CW_E2E_RUN_DIR/persistence/restart-process-result.json"
+  [ "$_cw_process_result" = success ]
+}
+
+cw_feature_recreate_preserve() {
+  cw_ensure_serving || return 1
+  cw_state_snapshot recreate-before || return 1
+  _cw_recreate_before=$CW_E2E_RUN_DIR/persistence/recreate-before.json
+  _cw_recreate_before_etcd=$(cw_snapshot_field "$_cw_recreate_before" \
+    .etcd_container)
+  _cw_recreate_before_apisix=$(cw_snapshot_field \
+    "$_cw_recreate_before" .apisix_container)
+  _cw_recreate_before_volumes=$(cw_project_volumes)
+  _cw_recreate_log=$CW_E2E_RUN_DIR/persistence/recreate-preserve.log
+  : > "$_cw_recreate_log"
+  _cw_recreate_rc=0
+  cw_compose up -d --force-recreate etcd \
+    >> "$_cw_recreate_log" 2>&1 || _cw_recreate_rc=$?
+  cat "$_cw_recreate_log"
+  if [ "$_cw_recreate_rc" -eq 0 ]; then
+    cw_wait_for etcd cw_check_etcd || _cw_recreate_rc=$?
+  fi
+  if [ "$_cw_recreate_rc" -eq 0 ]; then
+    cw_compose up -d --force-recreate apisix \
+      >> "$_cw_recreate_log" 2>&1 || _cw_recreate_rc=$?
+    cat "$_cw_recreate_log"
+  fi
+  if [ "$_cw_recreate_rc" -eq 0 ]; then
+    cw_wait_for APISIX cw_check_apisix || _cw_recreate_rc=$?
+  fi
+  if [ "$_cw_recreate_rc" -ne 0 ]; then
+    return "$_cw_recreate_rc"
+  fi
+  cw_wait_cert alpha.certwarden.test "$CW_E2E_TMP/recreate-preserve.pem" ||
+    return 1
+  cw_state_snapshot recreate-after || return 1
+  _cw_recreate_after=$CW_E2E_RUN_DIR/persistence/recreate-after.json
+  _cw_recreate_after_etcd=$(cw_snapshot_field "$_cw_recreate_after" \
+    .etcd_container)
+  _cw_recreate_after_apisix=$(cw_snapshot_field \
+    "$_cw_recreate_after" .apisix_container)
+  _cw_recreate_after_volumes=$(cw_project_volumes)
+  _cw_recreate_ids_changed=false
+  if [ -n "$_cw_recreate_before_etcd" ] &&
+    [ -n "$_cw_recreate_after_etcd" ] &&
+    [ "$_cw_recreate_before_etcd" != "$_cw_recreate_after_etcd" ] &&
+    [ -n "$_cw_recreate_before_apisix" ] &&
+    [ -n "$_cw_recreate_after_apisix" ] &&
+    [ "$_cw_recreate_before_apisix" != "$_cw_recreate_after_apisix" ]; then
+    _cw_recreate_ids_changed=true
+  fi
+  _cw_recreate_volumes_same=false
+  if [ -n "$_cw_recreate_before_volumes" ] &&
+    [ "$_cw_recreate_before_volumes" = "$_cw_recreate_after_volumes" ]; then
+    _cw_recreate_volumes_same=true
+  fi
+  _cw_recreate_preserved=false
+  if cw_assert_snapshot_preserved \
+    "$_cw_recreate_before" "$_cw_recreate_after"; then
+    _cw_recreate_preserved=true
+  fi
+  _cw_recreate_keep_rc=0
+  cw_run_keep_check keep-after-recreate-preserve \
+    "$_cw_recreate_after" || _cw_recreate_keep_rc=$?
+  _cw_recreate_result=failure
+  if [ "$_cw_recreate_ids_changed" = true ] &&
+    [ "$_cw_recreate_volumes_same" = true ] &&
+    [ "$_cw_recreate_preserved" = true ] &&
+    [ "$_cw_recreate_keep_rc" -eq 0 ]; then
+    _cw_recreate_result=success
+  fi
+  jq -n \
+    --arg result "$_cw_recreate_result" \
+    --argjson recreate_rc "$_cw_recreate_rc" \
+    --argjson container_ids_changed "$_cw_recreate_ids_changed" \
+    --argjson volumes_preserved "$_cw_recreate_volumes_same" \
+    --argjson state_preserved "$_cw_recreate_preserved" \
+    --argjson keep_cycle_rc "$_cw_recreate_keep_rc" \
+    '{
+      name: "recreate-preserve",
+      result: $result,
+      recreate_rc: $recreate_rc,
+      container_ids_changed: $container_ids_changed,
+      volumes_preserved: $volumes_preserved,
+      state_preserved: $state_preserved,
+      keep_cycle_rc: $keep_cycle_rc
+    }' > "$CW_E2E_RUN_DIR/persistence/recreate-preserve-result.json"
+  [ "$_cw_recreate_result" = success ]
+}
+
+cw_feature_reinit_volumes() {
+  cw_ensure_serving || return 1
+  cw_state_snapshot reinit-before || return 1
+  _cw_reinit_before=$CW_E2E_RUN_DIR/persistence/reinit-before.json
+  _cw_reinit_before_issued=$(cw_snapshot_field \
+    "$_cw_reinit_before" .issued_recorded_at)
+  _cw_reinit_down_log=$CW_E2E_RUN_DIR/persistence/reinit-down.log
+  _cw_reinit_down_rc=0
+  cw_compose down -v --remove-orphans \
+    > "$_cw_reinit_down_log" 2>&1 || _cw_reinit_down_rc=$?
+  cat "$_cw_reinit_down_log"
+  if [ "$_cw_reinit_down_rc" -ne 0 ]; then
+    return "$_cw_reinit_down_rc"
+  fi
+  _cw_reinit_containers=$(cw_project_containers)
+  _cw_reinit_volumes=$(cw_project_volumes)
+  _cw_reinit_removed=false
+  if [ -z "$_cw_reinit_containers" ] && [ -z "$_cw_reinit_volumes" ]; then
+    _cw_reinit_removed=true
+  fi
+  _cw_reinit_up_log=$CW_E2E_RUN_DIR/persistence/reinit-up.log
+  _cw_reinit_up_rc=0
+  cw_up_start > "$_cw_reinit_up_log" 2>&1 || _cw_reinit_up_rc=$?
+  cat "$_cw_reinit_up_log"
+  if [ "$_cw_reinit_up_rc" -ne 0 ]; then
+    return "$_cw_reinit_up_rc"
+  fi
+  _cw_reinit_ssl_absent=false
+  if ! cw_admin_request "$CW_E2E_ADMIN_KEY" \
+    /apisix/admin/ssls/1 > /dev/null 2>&1; then
+    _cw_reinit_ssl_absent=true
+  fi
+  _cw_reinit_issued_absent=false
+  if [ -z "$(cw_etcdctl get \
+    /certwarden/issued/1 --print-value-only 2> /dev/null || true)" ]; then
+    _cw_reinit_issued_absent=true
+  fi
+  _cw_reinit_wait=0
+  while [ "$(date +%s)" -le "${_cw_reinit_before_issued:-0}" ]; do
+    _cw_reinit_wait=$((_cw_reinit_wait + 1))
+    if [ "$_cw_reinit_wait" -gt 10 ]; then
+      cw_fail "clock did not advance past the old issuance"
+      return 1
+    fi
+    sleep 1
+  done
+  _cw_reinit_cycle_rc=0
+  cw_run_cycle reinit-cycle || _cw_reinit_cycle_rc=$?
+  _cw_reinit_cert=false
+  if [ "$_cw_reinit_cycle_rc" -eq 0 ] &&
+    cw_assert_no_cloudflare "$CW_E2E_RUN_DIR/cycles/reinit-cycle.log" &&
+    cw_wait_cert alpha.certwarden.test "$CW_E2E_TMP/reinit-first.pem" &&
+    cw_assert_domains "$CW_E2E_TMP/reinit-first.pem" \
+      alpha.certwarden.test beta.certwarden.test &&
+    cw_assert_p384 "$CW_E2E_TMP/reinit-first.pem" &&
+    cw_assert_short_lived "$CW_E2E_TMP/reinit-first.pem"; then
+    _cw_reinit_cert=true
+    cw_record_cert reinit-first "$CW_E2E_TMP/reinit-first.pem" || true
+  fi
+  _cw_reinit_issued_valid=false
+  if cw_assert_issued_copy 1; then
+    _cw_reinit_issued_valid=true
+  fi
+  cw_record_issued 1 || true
+  _cw_reinit_lock=false
+  if cw_assert_lock_clear; then
+    _cw_reinit_lock=true
+  fi
+  cw_record_lock || true
+  cw_state_snapshot reinit-after || return 1
+  _cw_reinit_after=$CW_E2E_RUN_DIR/persistence/reinit-after.json
+  _cw_reinit_fresh=false
+  if cw_assert_snapshot_reinitialized \
+    "$_cw_reinit_before" "$_cw_reinit_after"; then
+    _cw_reinit_fresh=true
+  fi
+  _cw_reinit_result=failure
+  if [ "$_cw_reinit_removed" = true ] &&
+    [ "$_cw_reinit_ssl_absent" = true ] &&
+    [ "$_cw_reinit_issued_absent" = true ] &&
+    [ "$_cw_reinit_cycle_rc" -eq 0 ] &&
+    [ "$_cw_reinit_cert" = true ] &&
+    [ "$_cw_reinit_issued_valid" = true ] &&
+    [ "$_cw_reinit_lock" = true ] &&
+    [ "$_cw_reinit_fresh" = true ]; then
+    _cw_reinit_result=success
+  fi
+  jq -n \
+    --arg result "$_cw_reinit_result" \
+    --argjson down_rc "$_cw_reinit_down_rc" \
+    --argjson up_rc "$_cw_reinit_up_rc" \
+    --argjson resources_removed "$_cw_reinit_removed" \
+    --argjson ssl_absent_before_cycle "$_cw_reinit_ssl_absent" \
+    --argjson issued_absent_before_cycle "$_cw_reinit_issued_absent" \
+    --argjson cycle_rc "$_cw_reinit_cycle_rc" \
+    --argjson new_certificate "$_cw_reinit_cert" \
+    --argjson issued_copy_valid "$_cw_reinit_issued_valid" \
+    --argjson lock_clear "$_cw_reinit_lock" \
+    --argjson fresh_issuance "$_cw_reinit_fresh" \
+    '{
+      name: "reinit-volumes",
+      result: $result,
+      down_rc: $down_rc,
+      up_rc: $up_rc,
+      resources_removed: $resources_removed,
+      ssl_absent_before_cycle: $ssl_absent_before_cycle,
+      issued_absent_before_cycle: $issued_absent_before_cycle,
+      cycle_rc: $cycle_rc,
+      new_certificate: $new_certificate,
+      issued_copy_valid: $issued_copy_valid,
+      lock_clear: $lock_clear,
+      fresh_issuance: $fresh_issuance
+    }' > "$CW_E2E_RUN_DIR/persistence/reinit-volumes-result.json"
+  [ "$_cw_reinit_result" = success ]
+}
+
 cw_drive_one() {
   _cw_drive_one_name=$1
   _cw_drive_one_fn=$2
@@ -1038,6 +1623,10 @@ cw_drive_one() {
 cw_feature_all() {
   cw_drive_one issuance cw_feature_issuance || return 1
   cw_drive_one renewal cw_feature_renewal || return 1
+  cw_drive_one keep cw_feature_keep || return 1
+  cw_drive_one restart-process cw_feature_restart_process || return 1
+  cw_drive_one recreate-preserve cw_feature_recreate_preserve || return 1
+  cw_drive_one reinit-volumes cw_feature_reinit_volumes || return 1
   cw_drive_one recovery cw_feature_recovery || return 1
 }
 
@@ -1069,6 +1658,22 @@ cw_cmd_drive() {
         ;;
       recovery | deploy-recovery)
         cw_drive_one "$_cw_drive_feature" cw_feature_recovery ||
+          _cw_drive_rc=$?
+        ;;
+      keep | keep-noop)
+        cw_drive_one "$_cw_drive_feature" cw_feature_keep ||
+          _cw_drive_rc=$?
+        ;;
+      restart-process | process-restart)
+        cw_drive_one "$_cw_drive_feature" cw_feature_restart_process ||
+          _cw_drive_rc=$?
+        ;;
+      recreate-preserve | recreate | volume-preserve)
+        cw_drive_one "$_cw_drive_feature" cw_feature_recreate_preserve ||
+          _cw_drive_rc=$?
+        ;;
+      reinit-volumes | reinit | volume-reinit)
+        cw_drive_one "$_cw_drive_feature" cw_feature_reinit_volumes ||
           _cw_drive_rc=$?
         ;;
       *)
