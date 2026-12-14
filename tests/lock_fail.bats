@@ -73,6 +73,16 @@ _cw_stub_was_not_called() {
   done
 }
 
+@test "issued namespace lock key: run-cycle exits 2 and does not exec etcdctl" {
+  _cw_stub_etcdctl
+  for key in /certwarden/issued /certwarden/issued/1; do
+    run env ETCD_ENDPOINTS=http://127.0.0.1:2379 ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
+      "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+    [ "$status" -eq 2 ]
+    _cw_stub_was_not_called
+  done
+}
+
 @test "newline lock key: run-cycle exits 2 and does not exec etcdctl" {
   _cw_stub_etcdctl
   key=$(printf 'line1\nline2')

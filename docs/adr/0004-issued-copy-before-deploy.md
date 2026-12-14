@@ -26,7 +26,9 @@ decision-makers: ppzxc
 
 Chosen option: "같은 etcd의 `/certwarden/issued/<ssl-id>`에 개인키와 fullchain을 둔다", because APISIX가 이미 개인키를 그 클러스터에 두어 신뢰 경계가 같고, 다음 **Leader**가 노드 로컬 파일을 잃지 않기 때문이다.
 
-쓰기는 **SSL resource**를 바꾸기 전이다. 다음 **Leader**는 이 값이 **SSL resource**보다 새로우면 ACME를 호출하지 않고 배포만 한다. **SSL resource**가 없고(404) 발급본이 있으면 그것도 배포만 한다. 이 키는 만료 기준이 아니다.
+쓰기는 **SSL resource**를 바꾸기 전이다. 다음 **Leader**는 발급본의 `recorded_at`이 **SSL resource**의 `value.update_time`보다 클 때만 ACME를 호출하지 않고 배포만 한다. 두 Unix 초가 같으면 더 새롭지 않은 것으로 본다. 발급본이 있는데 `update_time`이 없거나 잘못됐으면 순서를 알 수 없으므로 결과 2로 끝낸다. **SSL resource**가 없고(404) 발급본이 있으면 그것도 배포만 한다. 이 키는 만료 기준이 아니다.
+
+`recorded_at`은 Certwarden **Node**의 시계로 기록한다. 이 비교는 Certwarden이 호출하는 APISIX Admin과 Node 시계가 동기화돼 있다는 운영 전제 위에 있으며, 시계 오차 허용량은 두지 않는다. 허용량은 오래된 발급본으로 더 새 **SSL resource**를 덮을 수 있기 때문이다.
 
 ### Consequences
 

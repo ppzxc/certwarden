@@ -40,6 +40,8 @@ command -v cw_lock_acquire > /dev/null || fail "cw_lock_acquire is not defined"
 command -v cw_lock_release > /dev/null || fail "cw_lock_release is not defined"
 command -v cw_lock_hold > /dev/null || fail "cw_lock_hold is not defined"
 command -v cw_deploy_get_expiry_epoch > /dev/null || fail "cw_deploy_get_expiry_epoch is not defined"
+command -v cw_deploy_reconcile > /dev/null || fail "cw_deploy_reconcile is not defined"
+command -v cw_deploy_publish > /dev/null || fail "cw_deploy_publish is not defined"
 command -v cw_deploy_apply > /dev/null || fail "cw_deploy_apply is not defined"
 
 bin/certwarden > /tmp/certwarden-usage.out 2> /tmp/certwarden-usage.err && fail "certwarden without args should fail" || status=$?

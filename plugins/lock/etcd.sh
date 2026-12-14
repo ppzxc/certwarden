@@ -16,7 +16,7 @@ _cw_etcd_reject_key() {
   esac
   _cw_etcd_key=$(_cw_etcd_key_from_env)
   case "$_cw_etcd_key" in
-    /apisix | /apisix/*)
+    /apisix | /apisix/* | /certwarden/issued | /certwarden/issued/*)
       return 2
       ;;
     *'

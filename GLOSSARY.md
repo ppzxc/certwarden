@@ -40,6 +40,14 @@ _Avoid_: 체인, 키, SSL
 그 **Certificate**를 서빙하는 APISIX 객체 하나.
 _Avoid_: 사이트, 라우트, 인증서
 
+**발급본**:
+**SSL resource** 반영 실패 뒤 ACME 재발급 없이 복구하려고, 개인키·fullchain·반영 시각과 함께 etcd에 먼저 기록한 **Certificate** 사본. 만료 판단의 기준은 아니다.
+_Avoid_: 로컬 인증서, 백업, 만료 시각
+
+**배포 전용**:
+**발급본**이 **SSL resource**보다 나중에 반영됐거나 **SSL resource**가 없을 때, ACME 발급 없이 발급본을 반영하는 경로.
+_Avoid_: 재발급, 갱신 판단
+
 **Renewal threshold**:
 **Certificate**의 남은 수명이 이 값 이하일 때 그 **Certificate**를 갱신 대상으로 보는 기준.
 _Avoid_: 만료일
