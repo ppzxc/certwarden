@@ -64,6 +64,9 @@ jobs:
       - name: Leader fail
         run: .cache/bats-core/bin/bats tests/lock_fail.bats
 
+      - name: SSL expiry and deployment
+        run: .cache/bats-core/bin/bats tests/deploy_expiry.bats
+
   image:
     name: image
     runs-on: ubuntu-24.04

@@ -22,4 +22,7 @@ upgrade=$(docker run --rm certwarden:dev sh -c 'printf %s "$AUTO_UPGRADE"')
 etcd_version=$(docker run --rm certwarden:dev etcdctl version)
 printf '%s\n' "$etcd_version" | grep -q '3.7.4' || fail "etcdctl version is not 3.7.4: $etcd_version"
 
+jq_version=$(docker run --rm certwarden:dev jq --version)
+printf '%s\n' "$jq_version" | grep -q '^jq-' || fail "jq is not installed: $jq_version"
+
 printf '%s\n' "image pin ok"
