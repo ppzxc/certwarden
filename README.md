@@ -84,16 +84,14 @@ sh tests/e2e/cluster/run.sh down
 
 `drive` accepts `contention` (`concurrent-contention`), `keep`, `issuance`
 (`first-issuance`), `contexts`, `renewal` (`cluster-renewal`), `propagation`
-(`three-apisix-propagation`), and `all` (the default). `contention` starts all
-three `run-cycle` CLIs together on empty state and requires exactly one ACME
-leader, exit 0 for the other Nodes, and a clear lock. `keep` proves a
-different Node with `RENEW_THRESHOLD_DAYS=0` changes nothing. `renewal` makes
-the third Node renew through DNS-01 and waits for all three APISIX serving
-fingerprints to change with no old fingerprint left.
-
-Evidence is written under `.e2e-evidence/cluster-<run-id>/` with per-Node
-Cycle logs and exit codes, per-APISIX serving Certificates and fingerprints,
-shared etcd membership/issued-copy/lock metadata, scenario role/result
-records, doctor output, and a manifest marked `simulation: true`. Private key
-material is redacted or removed before the manifest is written. `down`
-removes only the run's own Compose project and keeps the evidence.
+(`three-apisix-propagation`), `etcd-one-member-down`, `etcd-quorum-loss`,
+`etcd-rolling-restart`, `etcd-quorum-nightly`, and `all` (the default). The PR
+path runs contention, keep, contexts, renewal, propagation, and the one-member
+quorum check; quorum loss and rolling restart are nightly/manual scenarios
+with per-scenario `.meta` tier files. Evidence is written under
+`.e2e-evidence/cluster-<run-id>/` with per-Node Cycle logs and exit codes,
+per-APISIX serving Certificates and fingerprints, shared etcd
+membership/issued-copy/lock metadata, scenario role/result records, doctor
+output, and a manifest marked `simulation: true`. Private key material is
+redacted or removed before the manifest is written. `down` removes only the
+run's own Compose project and keeps the evidence.
