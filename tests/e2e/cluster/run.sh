@@ -11,7 +11,7 @@ export CW_E2E_ROOT CW_E2E_DIR CW_E2E_CLUSTER_DIR
 
 usage() {
   cat << 'EOF'
-Usage: tests/e2e/cluster/run.sh [all|up|doctor|drive|collect|down]
+Usage: tests/e2e/cluster/run.sh [all|up|doctor|drive|scenario|collect|down]
 
 Three-Node single-host Docker Compose simulation (not real 3-host proof).
 
@@ -22,6 +22,8 @@ Stages:
   drive    Run named features without implicit teardown:
            issuance (first-issuance), contexts, propagation
            (three-apisix-propagation), all.
+  scenario Run an issue #20 interruption/recovery scenario by name, or all.
+           Scenarios use external fault injection and keep evidence.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.
@@ -34,6 +36,10 @@ Environment:
   CW_E2E_STATE_DIR       Run state directory (default: evidence/cluster-state).
   CW_E2E_PROJECT         Compose project (default: per-run cluster project).
   CW_E2E_*_PORT          Host port overrides for every published port.
+
+Scenario metadata (tier, timeout, timing sensitivity) is in
+scenarios/metadata.json. All #20 scenarios are non-PR; post-APISIX-write is
+manual because its kill window is timing-sensitive.
 EOF
 }
 
@@ -47,6 +53,7 @@ case $command in
   up) cw_cmd_up "$@" ;;
   doctor) cw_cmd_doctor "$@" ;;
   drive) cw_cmd_drive "$@" ;;
+  scenario) cw_cmd_scenario "$@" ;;
   collect) cw_cmd_collect "$@" ;;
   down) cw_cmd_down "$@" ;;
   help | -h | --help)

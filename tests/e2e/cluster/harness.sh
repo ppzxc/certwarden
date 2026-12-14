@@ -690,3 +690,47 @@ cw_cmd_drive() {
   cw_manifest_write "$_cw_cluster_drive_rc" drive || true
   return "$_cw_cluster_drive_rc"
 }
+
+cw_cmd_scenario() {
+  if [ "$#" -eq 0 ]; then
+    cw_fail "usage: run.sh scenario <name|all>"
+    return 2
+  fi
+  _cw_scenario_names=
+  if [ "$1" = all ]; then
+    _cw_scenario_names=$(jq -r '.scenarios[].name' \
+      "$CW_E2E_CLUSTER_DIR/scenarios/metadata.json") || return 2
+  else
+    _cw_scenario_names=$*
+  fi
+  for _cw_scenario_name in $_cw_scenario_names; do
+    case $_cw_scenario_name in
+      '' | *[!a-z0-9-]*)
+        cw_fail "invalid scenario name $_cw_scenario_name"
+        return 2
+        ;;
+    esac
+    if [ ! -x "$CW_E2E_CLUSTER_DIR/scenarios/$_cw_scenario_name.sh" ]; then
+      cw_fail "unknown scenario $_cw_scenario_name"
+      return 2
+    fi
+  done
+  if ! cw_run_open; then
+    cw_fail "no staged run; call up first"
+    return 1
+  fi
+  if [ "${CW_E2E_STARTED:-0}" != 1 ]; then
+    cw_fail "run $CW_E2E_RUN_ID is not up"
+    return 1
+  fi
+  _cw_scenario_rc=0
+  for _cw_scenario_name in $_cw_scenario_names; do
+    _cw_scenario_rc=0
+    "$CW_E2E_CLUSTER_DIR/scenarios/$_cw_scenario_name.sh" ||
+      _cw_scenario_rc=$?
+    if [ "$_cw_scenario_rc" -ne 0 ]; then
+      break
+    fi
+  done
+  return "$_cw_scenario_rc"
+}
