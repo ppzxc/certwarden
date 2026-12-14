@@ -36,6 +36,9 @@ if [ "$#" -gt 0 ]; then
   printf ' %s' "$*" >> "$MAKEFILE_TEST_LOG"
 fi
 printf '\n' >> "$MAKEFILE_TEST_LOG"
+if [ "${MAKEFILE_TEST_SLOW:-}" = "${0##*/}" ]; then
+  sleep 1
+fi
 if [ "${MAKEFILE_TEST_FAIL:-}" = "${0##*/}" ]; then
   exit 1
 fi
@@ -55,6 +58,23 @@ for script in \
 do
   cw_make_stub "$script"
 done
+
+export MAKEFILE_TEST_STUB="$tmp/tests/skeleton.sh"
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/git" << 'EOF'
+#!/bin/sh
+printf 'git %s\n' "$*" >> "$MAKEFILE_TEST_LOG"
+for _cw_git_dest; do :
+done
+if [ -e "$_cw_git_dest" ] && [ -n "$(ls -A "$_cw_git_dest")" ]; then
+  printf 'fatal: destination path exists and is not empty\n' >&2
+  exit 128
+fi
+mkdir -p "$_cw_git_dest/bin"
+cp "$MAKEFILE_TEST_STUB" "$_cw_git_dest/bin/bats"
+chmod +x "$_cw_git_dest/bin/bats"
+EOF
+chmod +x "$tmp/bin/git"
 
 : > "$MAKEFILE_TEST_LOG"
 cat > "$tmp/test.expected" << 'EOF'
@@ -84,6 +104,16 @@ diff -u "$tmp/ci.expected" "$MAKEFILE_TEST_LOG" > "$tmp/ci.diff" ||
   fail "make ci ran an unexpected command sequence"
 
 : > "$MAKEFILE_TEST_LOG"
+printf 'lint.sh\n' > "$tmp/ci-failure.expected"
+if MAKEFILE_TEST_FAIL=lint.sh MAKEFILE_TEST_SLOW=lint.sh \
+  make -C "$tmp" -j ci > "$tmp/ci-failure.out" 2>&1; then
+  fail "make -j ci succeeded after a lint failure"
+fi
+diff -u "$tmp/ci-failure.expected" "$MAKEFILE_TEST_LOG" \
+  > "$tmp/ci-failure.diff" ||
+  fail "make -j ci did not stop at the failing target"
+
+: > "$MAKEFILE_TEST_LOG"
 cat > "$tmp/failure.expected" << 'EOF'
 skeleton.sh
 node_template.sh
@@ -94,6 +124,35 @@ if MAKEFILE_TEST_FAIL=node_template.sh make -C "$tmp" test \
 fi
 diff -u "$tmp/failure.expected" "$MAKEFILE_TEST_LOG" > "$tmp/failure.diff" ||
   fail "make test did not stop at the failing test"
+
+cat > "$tmp/bootstrap.expected" << 'EOF'
+git clone --depth 1 --branch v1.11.0 https://github.com/bats-core/bats-core.git .cache/bats-core
+skeleton.sh
+node_template.sh
+etcd_checksum_gate.sh
+makefile.sh
+bats tests/*.bats
+EOF
+rm -rf "$tmp/.cache/bats-core"
+: > "$MAKEFILE_TEST_LOG"
+PATH="$tmp/bin:$PATH" make -C "$tmp" test > "$tmp/bootstrap.out" 2>&1 ||
+  fail "make test did not bootstrap Bats"
+diff -u "$tmp/bootstrap.expected" "$MAKEFILE_TEST_LOG" \
+  > "$tmp/bootstrap.diff" ||
+  fail "make test did not use the pinned Bats version"
+
+rm -rf "$tmp/.cache/bats-core"
+mkdir -p "$tmp/.cache/bats-core"
+printf 'partial\n' > "$tmp/.cache/bats-core/partial"
+: > "$MAKEFILE_TEST_LOG"
+PATH="$tmp/bin:$PATH" make -C "$tmp" test \
+  > "$tmp/bootstrap-repair.out" 2>&1 ||
+  fail "make test did not repair an incomplete Bats cache"
+diff -u "$tmp/bootstrap.expected" "$MAKEFILE_TEST_LOG" \
+  > "$tmp/bootstrap-repair.diff" ||
+  fail "make test repaired Bats with an unexpected command sequence"
+[ ! -e "$tmp/.cache/bats-core/partial" ] ||
+  fail "make test left the incomplete Bats cache behind"
 
 mkdir -p "$tmp/.cache/lint-tools"
 make -C "$tmp" clean > "$tmp/clean.out" 2>&1 || fail "make clean failed"

@@ -41,11 +41,16 @@ test-e2e:
 
 .PHONY: ci
 ci: lint test test-image test-e2e
+.NOTPARALLEL: ci
 
 .PHONY: clean
 clean:
 	rm -rf .cache
 
 $(BATS):
+	@if [ -e "$(BATS_DIR)" ]; then \
+		printf 'make: removing incomplete %s\n' "$(BATS_DIR)" >&2; \
+		rm -rf "$(BATS_DIR)"; \
+	fi
 	git clone --depth 1 --branch $(BATS_VERSION) \
 		https://github.com/bats-core/bats-core.git $(BATS_DIR)
