@@ -49,6 +49,9 @@ jobs:
       - name: Skeleton
         run: sh tests/skeleton.sh
 
+      - name: Node template render
+        run: sh tests/node_template.sh
+
       - name: etcd checksum gate
         run: sh tests/etcd_checksum_gate.sh
 

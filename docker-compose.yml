@@ -1,0 +1,132 @@
+name: certwarden-node
+
+# One Node is one host. Node 세 대의 증명은 호스트 세 대다.
+# Do not copy this file to imitate three Nodes on one host.
+# Copy conf/certwarden.env.example to the untracked .env and fill secrets.
+# This operational template is separate from tests/e2e/compose.yml.
+#
+# Start the long-running services: docker compose up -d
+# Run one Cycle from host cron or a systemd timer:
+#   docker compose run --rm certwarden
+# The cycle profile keeps the one-shot Certwarden out of `up -d`.
+
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    network_mode: host
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - etcdctl
+        - --endpoints=http://127.0.0.1:2379
+        - endpoint
+        - health
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    command:
+      - /usr/local/bin/etcd
+      - --name=default
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://127.0.0.1:2379
+      - --advertise-client-urls=http://127.0.0.1:2379
+      - --listen-peer-urls=http://127.0.0.1:2380
+      - --initial-advertise-peer-urls=http://127.0.0.1:2380
+      - --initial-cluster=default=http://127.0.0.1:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=certwarden-node
+    volumes:
+      - etcd-data:/var/lib/etcd
+
+  apisix:
+    image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      etcd:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - </dev/tcp/127.0.0.1/9180
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    configs:
+      - source: apisix-config
+        target: /usr/local/apisix/conf/config.yaml
+
+  certwarden:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: certwarden:node
+    network_mode: host
+    profiles:
+      - cycle
+    depends_on:
+      etcd:
+        condition: service_healthy
+      apisix:
+        condition: service_healthy
+    entrypoint:
+      - /usr/local/bin/certwarden
+    command:
+      - run-cycle
+    environment:
+      LOCK_BACKEND: etcd
+      DEPLOY_TARGET: apisix
+      AUTO_UPGRADE: "0"
+      DOMAINS: "${DOMAINS:-}"
+      CF_Token: "${CF_Token:-}"
+      ACME_ACCOUNT_EMAIL: "${ACME_ACCOUNT_EMAIL:-}"
+      ACME_SERVER: "${ACME_SERVER:-}"
+      ACME_DNS_HOOK: "${ACME_DNS_HOOK:-dns_cf}"
+      ACME_DNS_SLEEP: "${ACME_DNS_SLEEP:-}"
+      CA_BUNDLE: "${CA_BUNDLE:-}"
+      RENEW_THRESHOLD_DAYS: "${RENEW_THRESHOLD_DAYS:-30}"
+      ETCD_ENDPOINTS: "${ETCD_ENDPOINTS:-http://127.0.0.1:2379}"
+      ETCD_LOCK_KEY: "${ETCD_LOCK_KEY:-/locks/certwarden}"
+      APISIX_ADMIN_URL: "${APISIX_ADMIN_URL:-http://127.0.0.1:9180/apisix/admin/ssls/1}"
+      APISIX_ADMIN_KEY: "${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY in .env}"
+      APISIX_ADMIN_TIMEOUT_SECONDS: "${APISIX_ADMIN_TIMEOUT_SECONDS:-10}"
+      APISIX_SNIS: "${APISIX_SNIS:-}"
+    volumes:
+      - acme-state:/var/lib/certwarden/acme
+
+volumes:
+  etcd-data:
+  acme-state:
+
+configs:
+  apisix-config:
+    content: |
+      deployment:
+        role: traditional
+        role_traditional:
+          config_provider: etcd
+        etcd:
+          host:
+            - "http://127.0.0.1:2379"
+          prefix: /apisix
+        admin:
+          admin_key_required: true
+          admin_key:
+            - name: admin
+              key: "${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY in .env}"
+              role: admin
+          allow_admin:
+            - 127.0.0.0/24
+          admin_listen:
+            ip: 127.0.0.1
+            port: 9180
+      apisix:
+        node_listen: 9080
+        enable_admin: true
+        ssl:
+          enable: true
+          listen:
+            - port: 9443
