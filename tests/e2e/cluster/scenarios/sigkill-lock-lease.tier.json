@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "scenario": "sigkill-lock-lease",
+  "issue": 20,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh scenario sigkill-lock-lease"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "test-only Admin proxy blocks GET",
+    "docker kill --signal=KILL on the active Cycle"
+  ],
+  "assertions": [
+    "the lock key, marker, and lease survive SIGKILL",
+    "another Node exits 0 as non-leader (점유) without ACME or SSL writes",
+    "the surviving lease is inspected and revoked during cleanup, never waited out",
+    "the same Node proceeds after lease revocation and all APISIXes converge"
+  ]
+}

@@ -373,3 +373,34 @@ PY
   cw_scenario_serial_unlock
   [ "${CW_SCENARIO_SERIAL_HELD:-0}" = 0 ]
 }
+
+@test "each #20 scenario has per-scenario tier metadata for #23" {
+  count=0
+  for file in "$CW_E2E_SCENARIO_DIR"/*.tier.json; do
+    [ -f "$file" ] || continue
+    [ "$(jq -r '.issue // empty' "$file")" = 20 ] || continue
+    count=$((count + 1))
+    run jq -e --argjson issue 20 '
+      .schema == 1
+      and .issue == $issue
+      and (.scenario | length) > 0
+      and (.tier == "nightly" or .tier == "manual")
+      and .manual == true
+      and .topology == "single-host-3-node-simulation"
+      and .simulation == true
+      and (.entrypoints | length) > 0
+      and (.faults | length) > 0
+      and (.assertions | length) > 0
+    ' "$file"
+    [ "$status" -eq 0 ] || return 1
+
+    scenario=$(jq -r '.scenario' "$file")
+    tier=$(jq -r '.tier' "$file")
+    expected=$(jq -r --arg name "$scenario" \
+      '.scenarios[] | select(.name == $name) | .tier' \
+      "$CW_E2E_SCENARIO_DIR/metadata.json")
+    [ -n "$expected" ] || return 1
+    [ "$tier" = "$expected" ] || return 1
+  done
+  [ "$count" -eq 5 ]
+}
