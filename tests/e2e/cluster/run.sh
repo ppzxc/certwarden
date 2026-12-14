@@ -20,9 +20,14 @@ Stages:
   doctor   Read-only build, ownership, ports, Admin auth, etcd quorum,
            and all three APISIX readiness checks.
   drive    Run named features without implicit teardown:
-           issuance (first-issuance), contexts, propagation
-           (three-apisix-propagation), all, plus nightly/manual
-           apisix-failure, ca-dns-failure, failure-recovery.
+           contention (concurrent-contention), keep (cluster-keep),
+           issuance (first-issuance), contexts, renewal (cluster-renewal),
+           propagation (three-apisix-propagation),
+           etcd-one-member-down (PR-safe), etcd-quorum-loss,
+           etcd-rolling-restart, etcd-quorum-nightly,
+           apisix-failure, ca-dns-failure, failure-recovery, all.
+           all includes the PR core plus the PR-safe one-member check;
+           nightly/manual failure scenarios stay out of all.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.

@@ -1,0 +1,6 @@
+name=etcd-quorum-loss
+tier=nightly
+manual=true
+drive=etcd-quorum-loss
+topology=single-host-3-node-simulation
+description=Two etcd members stopped; the write-required Cycle exits nonzero before ACME, issued-copy, or Admin writes, serving continues, and restored members converge.

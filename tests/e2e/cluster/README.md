@@ -28,16 +28,63 @@ two contexts. All published host ports are parameterized; defaults are
 ```sh
 sh tests/e2e/cluster/run.sh up        # build once, start etcd, then APISIX
 sh tests/e2e/cluster/run.sh doctor    # read-only membership/quorum/readiness
-sh tests/e2e/cluster/run.sh drive all # issue, context Cycles, propagation
+sh tests/e2e/cluster/run.sh drive all # contention, keep, contexts, renewal, propagation
 sh tests/e2e/cluster/run.sh collect   # refresh evidence and manifest
 sh tests/e2e/cluster/run.sh down      # remove only this run's resources
 sh tests/e2e/cluster/run.sh all       # all of the above (default)
 ```
 
-`drive` accepts `issuance` (`first-issuance`, `initial-issuance`), `contexts`
-(`context-cycles`), `propagation` (`three-apisix-propagation`), and `all`.
-It never tears the environment down. `up` starts the long-running services
-only; Certwarden contexts run on demand through `docker compose run`.
+`drive` accepts `contention` (`concurrent-contention`,
+`concurrent-cycles`), `keep` (`cluster-keep`), `issuance`
+(`first-issuance`, `initial-issuance`), `contexts` (`context-cycles`),
+`renewal` (`cluster-renewal`), `propagation`
+(`three-apisix-propagation`), `etcd-one-member-down`, `etcd-quorum-loss`,
+`etcd-rolling-restart`, `etcd-quorum-nightly`, and `all`. It never tears the
+environment down. `up` starts the long-running services only; Certwarden
+contexts run on demand through `docker compose run`.
+
+## Scenarios
+
+Reusable scenario modules live in `scenarios/`:
+
+- `common.sh`: gated concurrent `run-cycle` launch, bounded fingerprint
+  convergence, serving snapshots, per-scenario issued/lock/APISIX state
+  evidence, and leader/keep/renew role selection.
+- `contention.sh`: on empty state, starts all three Cycles together.
+  Exactly one Node must issue through ACME and write; the others exit 0
+  with `점유` or a later keep. The lock must be clear afterwards.
+- `renewal.sh`: runs a Cycle on the third Node under renewal conditions,
+  requires DNS-01 through challtestsrv, and waits until every APISIX serves
+  the same new fingerprint with no old fingerprint left.
+
+`contention` records the leader and assigns the other two Nodes to `keep`
+and `renewal`, so the three roles are always distinct. `keep` runs a
+different Node with `RENEW_THRESHOLD_DAYS=0`, blank ACME settings, and the
+read-only Admin key, so an accidental issuance or SSL write fails closed.
+It requires no ACME call, no SSL write, and no serving/issued fingerprint
+change. `all` runs `contention`, `keep`, `contexts`, `renewal`,
+`propagation`, and the PR-safe one-member etcd check in order.
+
+## Failure scenarios and tiers
+
+`scenarios/` also holds fault scenarios with per-scenario `.meta` files. The
+PR cluster core (`make test-e2e-cluster` / `drive all`) includes the fast
+`etcd-one-member-down` check: one etcd member is stopped, quorum 2 remains, a
+write-required Cycle renews, and all three APISIXes keep serving. Quorum loss
+and the rolling matrix stay out of the PR path.
+
+Nightly/manual scenarios are invoked explicitly (or together through
+`drive etcd-quorum-nightly`):
+
+- `etcd-quorum-loss`: two members stop, the Cycle exits nonzero before
+  ACME/issued-copy/Admin writes, the serving Certificate remains, and restored
+  members converge on the next Cycle.
+- `etcd-rolling-restart`: each etcd member is restarted one at a time with a
+  health/quorum wait and a successful write-required Cycle after each, ending
+  with one shared serving fingerprint and a clear lock.
+
+All fault injection is external Compose `stop`/`start`/`restart`. See
+`scenarios/README.md` for metadata schema and evidence layout.
 
 ## Evidence
 
@@ -48,6 +95,15 @@ Evidence lives under `.e2e-evidence/cluster-<run-id>/` by default, outside
 - `certificates/`: per-APISIX serving Certificates, fingerprints, metadata
 - `issued/`: issued-copy metadata (length, fingerprint, lease, `recorded_at`)
 - `locks/`, `doctor/`, `apisix/`, `etcd/`, `features/`, `up/`, `down/`
+- `scenarios/contention/`: per-Node rc/log role, leader, before/after
+  serving fingerprints, the keep/renew role assignment, and redacted
+  `issued.json`, `lock.json`, and per-APISIX `apisixN.json` state
+- `scenarios/keep/`: before/after fingerprints plus issued `recorded_at`
+  and SSL `update_time` proof that a different Node wrote nothing, with the
+  same redacted issued/lock/APISIX state snapshot
+- `scenarios/renewal/`: before/after fingerprints proving all three APISIX
+  endpoints replaced the old Certificate after DNS-01 renewal, with the
+  renewed issued/lock/APISIX state snapshot
 - `security/private-key-scan.txt`: private-key block scan result
 - `manifest.json`: `topology: single-host-3-node-simulation`,
   `simulation: true`, all node ports, cycle results, and file hashes

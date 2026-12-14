@@ -19,11 +19,30 @@ cw_scenario_ca_dns_failure_case() {
   cw_scenario_assert_serving_all \
     "$_cw_cdf_name" "$_cw_cdf_label-before" "$_cw_cdf_baseline" || return 1
 
+  # Pebble keeps CA accounts in memory, so a stop/start would turn this
+  # into a CA re-initialization. Pause it instead: the CA is unreachable
+  # during the fault, and the same account survives dependency restore.
+  _cw_cdf_fault_action=stop
+  _cw_cdf_restore_action=start
+  case $_cw_cdf_dependency in
+    pebble)
+      _cw_cdf_fault_action=pause
+      _cw_cdf_restore_action=unpause
+      ;;
+    challtestsrv)
+      _cw_cdf_fault_action=stop
+      _cw_cdf_restore_action=start
+      ;;
+    *)
+      cw_fail "unknown dependency $_cw_cdf_dependency"
+      return 1
+      ;;
+  esac
   _cw_cdf_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_cdf_rc=0
-  cw_compose stop "$_cw_cdf_dependency" \
+  cw_compose "$_cw_cdf_fault_action" "$_cw_cdf_dependency" \
     >> "$_cw_cdf_dir/compose-faults.log" 2>&1 || _cw_cdf_rc=$?
-  cw_scenario_fault "$_cw_cdf_name" stop \
+  cw_scenario_fault "$_cw_cdf_name" "$_cw_cdf_fault_action" \
     "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$_cw_cdf_rc" -eq 0 ] || return 1
@@ -58,9 +77,9 @@ cw_scenario_ca_dns_failure_case() {
 
   _cw_cdf_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_cdf_rc=0
-  cw_compose start "$_cw_cdf_dependency" \
+  cw_compose "$_cw_cdf_restore_action" "$_cw_cdf_dependency" \
     >> "$_cw_cdf_dir/compose-faults.log" 2>&1 || _cw_cdf_rc=$?
-  cw_scenario_fault "$_cw_cdf_name" start \
+  cw_scenario_fault "$_cw_cdf_name" "$_cw_cdf_restore_action" \
     "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$_cw_cdf_rc" -eq 0 ] || return 1

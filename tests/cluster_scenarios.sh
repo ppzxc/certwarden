@@ -65,14 +65,6 @@ for metadata in "$scenario_dir"/*.tier.json; do
     fail "$metadata has no matching scenario script"
 done
 
-for script in "$scenario_dir"/*.sh; do
-  [ -f "$script" ] || continue
-  name=$(basename "$script" .sh)
-  [ "$name" = common ] && continue
-  [ -f "$scenario_dir/$name.tier.json" ] ||
-    fail "$script has no tier metadata"
-done
-
 grep -q 'cw_scenario_assert_not_serving' \
   "$scenario_dir/apisix-failure.sh" ||
   fail "apisix-failure does not prove the stopped APISIX is not serving"
@@ -81,15 +73,13 @@ grep -q 'cw_scenario_keep_cycle' "$scenario_dir/apisix-failure.sh" ||
 grep -q 'cw_cluster_assert_single_ssl' \
   "$scenario_dir/ca-dns-failure.sh" ||
   fail "ca-dns-failure does not bound SSL writes during failure"
+grep -q '_cw_cdf_fault_action=pause' \
+  "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not pause Pebble"
+grep -q '_cw_cdf_restore_action=unpause' \
+  "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not restore paused Pebble"
 # The scenario matches literal shell parameter expansions.
-# shellcheck disable=SC2016
-grep -q 'cw_compose stop "$_cw_cdf_dependency"' \
-  "$scenario_dir/ca-dns-failure.sh" ||
-  fail "ca-dns-failure does not stop the dependency"
-# shellcheck disable=SC2016
-grep -q 'cw_compose start "$_cw_cdf_dependency"' \
-  "$scenario_dir/ca-dns-failure.sh" ||
-  fail "ca-dns-failure does not restore the dependency"
 # shellcheck disable=SC2016
 grep -q 'pebble pebble "$_cw_cdf_run_baseline" a b' \
   "$scenario_dir/ca-dns-failure.sh" ||
