@@ -37,6 +37,12 @@
       "issue": 16,
       "drive": "propagation",
       "description": "One issued Certificate and one SSL resource are served identically by all three APISIXes."
+    },
+    {
+      "name": "etcd-one-member-down",
+      "issue": 21,
+      "drive": "etcd-one-member-down",
+      "description": "One etcd member is stopped while quorum 2 keeps a write-required Cycle and all APISIX serving endpoints available."
     }
   ]
 }

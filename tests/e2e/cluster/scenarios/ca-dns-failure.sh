@@ -20,24 +20,18 @@ cw_scenario_ca_dns_failure_case() {
     "$_cw_cdf_name" "$_cw_cdf_label-before" "$_cw_cdf_baseline" || return 1
 
   # Pebble keeps CA accounts in memory, so a stop/start would turn this
-  # into a CA re-initialization. Pause it instead: the CA is unreachable
-  # during the fault, and the same account survives dependency restore.
-  _cw_cdf_fault_action=stop
-  _cw_cdf_restore_action=start
-  case $_cw_cdf_dependency in
-    pebble)
-      _cw_cdf_fault_action=pause
-      _cw_cdf_restore_action=unpause
-      ;;
-    challtestsrv)
-      _cw_cdf_fault_action=stop
-      _cw_cdf_restore_action=start
-      ;;
-    *)
+  # into a CA re-initialization. The dependency policy uses pause/unpause
+  # for Pebble and stop/start for stateless challtestsrv.
+  _cw_cdf_fault_action=$(cw_scenario_dependency_policy \
+    "$_cw_cdf_dependency" fault) || {
       cw_fail "unknown dependency $_cw_cdf_dependency"
       return 1
-      ;;
-  esac
+    }
+  _cw_cdf_restore_action=$(cw_scenario_dependency_policy \
+    "$_cw_cdf_dependency" restore) || {
+      cw_fail "unknown dependency $_cw_cdf_dependency"
+      return 1
+    }
   _cw_cdf_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_cdf_rc=0
   cw_compose "$_cw_cdf_fault_action" "$_cw_cdf_dependency" \
@@ -83,18 +77,7 @@ cw_scenario_ca_dns_failure_case() {
     "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$_cw_cdf_rc" -eq 0 ] || return 1
-  case $_cw_cdf_dependency in
-    pebble)
-      cw_wait_for Pebble cw_scenario_probe_pebble || return 1
-      ;;
-    challtestsrv)
-      cw_wait_for challtestsrv cw_scenario_probe_challtestsrv || return 1
-      ;;
-    *)
-      cw_fail "unknown dependency $_cw_cdf_dependency"
-      return 1
-      ;;
-  esac
+  cw_scenario_dependency_policy "$_cw_cdf_dependency" wait || return 1
   cw_scenario_record_dependencies \
     "$_cw_cdf_name" "$_cw_cdf_label-restored" || return 1
 
@@ -208,11 +191,16 @@ cw_scenario_ca_dns_failure_run() {
 
 cw_scenario_ca_dns_failure() {
   _cw_scenario_cdf_extra='{}'
+  _cw_scenario_cdf_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_scenario_cdf_started_epoch=$(date +%s)
+  _cw_scenario_cdf_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-600}
   _cw_scenario_cdf_rc=0
   cw_scenario_ca_dns_failure_run || _cw_scenario_cdf_rc=$?
   _cw_scenario_cdf_result=failure
   [ "$_cw_scenario_cdf_rc" -eq 0 ] && _cw_scenario_cdf_result=success
   cw_scenario_result ca-dns-failure \
-    "$_cw_scenario_cdf_result" "$_cw_scenario_cdf_extra" || true
+    "$_cw_scenario_cdf_result" "$_cw_scenario_cdf_extra" \
+    "$_cw_scenario_cdf_started_at" "$_cw_scenario_cdf_started_epoch" \
+    "$_cw_scenario_cdf_timeout" || true
   return "$_cw_scenario_cdf_rc"
 }

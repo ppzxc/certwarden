@@ -884,6 +884,14 @@ cw_cmd_nightly() {
   trap 'exit 143' TERM
   _cw_nightly_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_nightly_started_epoch=$(date +%s)
+  _cw_nightly_include_manual=${CW_E2E_NIGHTLY_INCLUDE_MANUAL:-0}
+  case $_cw_nightly_include_manual in
+    0 | 1) ;;
+    *)
+      cw_fail "CW_E2E_NIGHTLY_INCLUDE_MANUAL must be 0 or 1"
+      return 2
+      ;;
+  esac
   _cw_nightly_rc=0
   cw_cmd_up --new || _cw_nightly_rc=$?
   if [ "$_cw_nightly_rc" -eq 0 ]; then
@@ -896,7 +904,11 @@ cw_cmd_nightly() {
     cw_cmd_drive failure-recovery || _cw_nightly_rc=$?
   fi
   if [ "$_cw_nightly_rc" -eq 0 ]; then
-    cw_cmd_scenario all || _cw_nightly_rc=$?
+    if [ "$_cw_nightly_include_manual" = 1 ]; then
+      cw_cmd_scenario all || _cw_nightly_rc=$?
+    else
+      cw_cmd_scenario nightly || _cw_nightly_rc=$?
+    fi
   fi
   if [ "$_cw_nightly_rc" -eq 0 ]; then
     cw_cmd_drive etcd-quorum-nightly || _cw_nightly_rc=$?
@@ -917,29 +929,53 @@ cw_cmd_nightly() {
       "$((_cw_nightly_finished_epoch - _cw_nightly_started_epoch))" \
       --argjson timeout_seconds \
       "${CW_E2E_NIGHTLY_TIMEOUT_SECONDS:-3600}" \
+      --argjson manual_scenarios "$_cw_nightly_include_manual" \
       --argjson rc "$_cw_nightly_rc" \
       '{command: $command, started_at: $started_at,
         finished_at: $finished_at,
         duration_seconds: $duration_seconds,
         timeout_seconds: $timeout_seconds,
+        manual_scenarios: ($manual_scenarios == 1),
         result: (if $rc == 0 then "success" else "failure" end),
         rc: $rc}' > "$CW_E2E_RUN_DIR/nightly-run.json"
   fi
   exit "$_cw_nightly_rc"
 }
 
+cw_cluster_scenario_names() {
+  case ${1:-} in
+    all)
+      jq -r '.scenarios[].name' \
+        "$CW_E2E_CLUSTER_DIR/scenarios/metadata.json"
+      ;;
+    nightly | manual)
+      jq -r --arg tier "$1" \
+        '.scenarios[] | select(.tier == $tier) | .name' \
+        "$CW_E2E_CLUSTER_DIR/scenarios/metadata.json"
+      ;;
+    *)
+      return 2
+      ;;
+  esac
+}
+
 cw_cmd_scenario() {
   if [ "$#" -eq 0 ]; then
-    cw_fail "usage: run.sh scenario <name|all>" || true
+    cw_fail "usage: run.sh scenario <name|all|nightly|manual>" || true
     return 2
   fi
-  _cw_scenario_names=
-  if [ "$1" = all ]; then
-    _cw_scenario_names=$(jq -r '.scenarios[].name' \
-      "$CW_E2E_CLUSTER_DIR/scenarios/metadata.json") || return 2
-  else
-    _cw_scenario_names=$*
-  fi
+  case $1 in
+    all | nightly | manual)
+      if [ "$#" -ne 1 ]; then
+        cw_fail "usage: run.sh scenario <name|all|nightly|manual>" || true
+        return 2
+      fi
+      _cw_scenario_names=$(cw_cluster_scenario_names "$1") || return 2
+      ;;
+    *)
+      _cw_scenario_names=$*
+      ;;
+  esac
   for _cw_scenario_name in $_cw_scenario_names; do
     case $_cw_scenario_name in
       '' | *[!a-z0-9-]*)

@@ -75,12 +75,15 @@ grep -q 'cw_scenario_keep_cycle' "$scenario_dir/apisix-failure.sh" ||
 grep -q 'cw_cluster_assert_single_ssl' \
   "$scenario_dir/ca-dns-failure.sh" ||
   fail "ca-dns-failure does not bound SSL writes during failure"
-grep -q '_cw_cdf_fault_action=pause' \
+grep -q 'pebble:fault) printf' \
+  "$scenario_dir/common.sh" ||
+  fail "dependency policy does not pause Pebble"
+grep -q 'pebble:restore) printf' \
+  "$scenario_dir/common.sh" ||
+  fail "dependency policy does not restore paused Pebble"
+grep -q 'cw_scenario_dependency_policy' \
   "$scenario_dir/ca-dns-failure.sh" ||
-  fail "ca-dns-failure does not pause Pebble"
-grep -q '_cw_cdf_restore_action=unpause' \
-  "$scenario_dir/ca-dns-failure.sh" ||
-  fail "ca-dns-failure does not restore paused Pebble"
+  fail "ca-dns-failure does not use the dependency policy"
 # The scenario matches literal shell parameter expansions.
 # shellcheck disable=SC2016
 grep -q 'pebble pebble "$_cw_cdf_run_baseline" a b' \

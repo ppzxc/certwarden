@@ -59,7 +59,8 @@ test-e2e-cluster-restart:
 
 .PHONY: test-e2e-cluster-nightly
 test-e2e-cluster-nightly:
-	sh tests/e2e/cluster/run.sh nightly
+	CW_E2E_NIGHTLY_INCLUDE_MANUAL="$${CW_E2E_NIGHTLY_INCLUDE_MANUAL:-1}" \
+		sh tests/e2e/cluster/run.sh nightly
 
 .PHONY: test-e2e-coverage
 test-e2e-coverage:

@@ -176,10 +176,9 @@ cw_scenario_wait_fingerprint_change() {
     "$_cw_scenario_wait_change_old"
 }
 
-cw_scenario_serving_set_converged() {
+cw_scenario_serving_set_first() {
   _cw_scenario_set_sni=$1
-  _cw_scenario_set_want=$2
-  shift 2
+  shift
   _cw_scenario_set_first=
   for _cw_scenario_set_port in "$@"; do
     _cw_scenario_set_fp=$(cw_scenario_serving_fingerprint \
@@ -191,27 +190,26 @@ cw_scenario_serving_set_converged() {
       [ "$_cw_scenario_set_fp" = "$_cw_scenario_set_first" ] || return 1
     fi
   done
-  [ -n "$_cw_scenario_set_first" ] &&
-    [ "$_cw_scenario_set_first" = "$_cw_scenario_set_want" ]
+  [ -n "$_cw_scenario_set_first" ] || return 1
+  printf '%s\n' "$_cw_scenario_set_first"
+}
+
+cw_scenario_serving_set_converged() {
+  _cw_scenario_set_sni=$1
+  _cw_scenario_set_want=$2
+  shift 2
+  _cw_scenario_set_first=$(cw_scenario_serving_set_first \
+    "$_cw_scenario_set_sni" "$@") || return 1
+  [ "$_cw_scenario_set_first" = "$_cw_scenario_set_want" ]
 }
 
 cw_scenario_serving_set_changed() {
   _cw_scenario_set_sni=$1
   _cw_scenario_set_old=$2
   shift 2
-  _cw_scenario_set_first=
-  for _cw_scenario_set_port in "$@"; do
-    _cw_scenario_set_fp=$(cw_scenario_serving_fingerprint \
-      "$_cw_scenario_set_port" "$_cw_scenario_set_sni")
-    [ -n "$_cw_scenario_set_fp" ] || return 1
-    if [ -z "$_cw_scenario_set_first" ]; then
-      _cw_scenario_set_first=$_cw_scenario_set_fp
-    else
-      [ "$_cw_scenario_set_fp" = "$_cw_scenario_set_first" ] || return 1
-    fi
-  done
-  [ -n "$_cw_scenario_set_first" ] &&
-    [ "$_cw_scenario_set_first" != "$_cw_scenario_set_old" ]
+  _cw_scenario_set_first=$(cw_scenario_serving_set_first \
+    "$_cw_scenario_set_sni" "$@") || return 1
+  [ "$_cw_scenario_set_first" != "$_cw_scenario_set_old" ]
 }
 
 cw_scenario_wait_converged_ports() {
@@ -489,6 +487,20 @@ cw_scenario_assert_no_acme_log() {
   fi
 }
 
+cw_scenario_dependency_policy() {
+  case "$1:$2" in
+    pebble:fault) printf 'pause\n' ;;
+    pebble:restore) printf 'unpause\n' ;;
+    pebble:wait) cw_wait_for Pebble cw_scenario_probe_pebble ;;
+    challtestsrv:fault) printf 'stop\n' ;;
+    challtestsrv:restore) printf 'start\n' ;;
+    challtestsrv:wait)
+      cw_wait_for challtestsrv cw_scenario_probe_challtestsrv
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 cw_scenario_assert_dependency_failure() {
   _cw_scenario_dep_failure_name=$1
   _cw_scenario_dep_failure_log=$2
@@ -661,22 +673,41 @@ cw_scenario_result() {
   _cw_scenario_result_name=$1
   _cw_scenario_result_value=$2
   _cw_scenario_result_extra=${3:-}
+  _cw_scenario_result_started_at=${4:-}
+  _cw_scenario_result_started_epoch=${5:-0}
+  _cw_scenario_result_timeout=${6:-600}
   [ -n "$_cw_scenario_result_extra" ] || _cw_scenario_result_extra='{}'
   if ! printf '%s' "$_cw_scenario_result_extra" | jq -e . > /dev/null 2>&1; then
     _cw_scenario_result_extra='{}'
+  fi
+  case $_cw_scenario_result_started_epoch in
+    '' | *[!0-9]*) _cw_scenario_result_started_epoch=0 ;;
+  esac
+  case $_cw_scenario_result_timeout in
+    '' | *[!0-9]*) _cw_scenario_result_timeout=600 ;;
+  esac
+  _cw_scenario_result_duration=0
+  if [ "$_cw_scenario_result_started_epoch" -gt 0 ]; then
+    _cw_scenario_result_duration=$(($(date +%s) -
+      _cw_scenario_result_started_epoch))
   fi
   _cw_scenario_result_dir=$(cw_scenario_path "$_cw_scenario_result_name")
   mkdir -p "$_cw_scenario_result_dir"
   jq -n \
     --arg scenario "$_cw_scenario_result_name" \
     --arg result "$_cw_scenario_result_value" \
+    --arg started_at "$_cw_scenario_result_started_at" \
     --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration_seconds "$_cw_scenario_result_duration" \
+    --argjson timeout_seconds "$_cw_scenario_result_timeout" \
     --arg topology "${CW_E2E_TOPOLOGY:-single-host-3-node-simulation}" \
     --argjson simulation "${CW_E2E_SIMULATION:-true}" \
     --argjson extra "$_cw_scenario_result_extra" \
     '{schema: 1, scenario: $scenario, issue: 19, tier: "nightly",
       manual: true, topology: $topology, simulation: $simulation,
-      result: $result, finished_at: $finished_at} + $extra' \
+      result: $result, started_at: $started_at,
+      finished_at: $finished_at, duration_seconds: $duration_seconds,
+      timeout_seconds: $timeout_seconds} + $extra' \
     > "$_cw_scenario_result_dir/result.json"
 }
 

@@ -153,11 +153,16 @@ cw_scenario_apisix_failure_run() {
 
 cw_scenario_apisix_failure() {
   _cw_scenario_af_extra='{}'
+  _cw_scenario_af_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_scenario_af_started_epoch=$(date +%s)
+  _cw_scenario_af_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-600}
   _cw_scenario_af_rc=0
   cw_scenario_apisix_failure_run || _cw_scenario_af_rc=$?
   _cw_scenario_af_result=failure
   [ "$_cw_scenario_af_rc" -eq 0 ] && _cw_scenario_af_result=success
   cw_scenario_result apisix-failure \
-    "$_cw_scenario_af_result" "$_cw_scenario_af_extra" || true
+    "$_cw_scenario_af_result" "$_cw_scenario_af_extra" \
+    "$_cw_scenario_af_started_at" "$_cw_scenario_af_started_epoch" \
+    "$_cw_scenario_af_timeout" || true
   return "$_cw_scenario_af_rc"
 }

@@ -340,10 +340,16 @@ do
   _cw_single_result=$(printf '%s' "$_cw_single_line" | cut -f1)
   _cw_single_evidence=$(printf '%s' "$_cw_single_line" | cut -f2)
   _cw_single_duration=$(printf '%s' "$_cw_single_line" | cut -f3)
+  _cw_single_timeout=$(printf '%s' "$_cw_single_line" | cut -f4)
   _cw_single_duration_json=null
+  _cw_single_timeout_json=null
   case $_cw_single_duration in
     '' | *[!0-9]*) ;;
     *) _cw_single_duration_json=$_cw_single_duration ;;
+  esac
+  case $_cw_single_timeout in
+    '' | *[!0-9]*) ;;
+    *) _cw_single_timeout_json=$_cw_single_timeout ;;
   esac
   jq -n \
     --arg name "$_cw_single_name" \
@@ -352,12 +358,13 @@ do
     --arg result "$_cw_single_result" \
     --arg evidence "$_cw_single_evidence" \
     --argjson duration "$_cw_single_duration_json" \
+    --argjson timeout "$_cw_single_timeout_json" \
     '{name: $name, issue: $issue, tier: "pr", manual: true,
       layer: "single-node",
       entrypoint: ("sh tests/e2e/run.sh drive " + $name),
       description: $description, result: $result,
       evidence: $evidence, duration_seconds: $duration,
-      timeout_seconds: null}' >> "$tmp/single-scenarios.jsonl"
+      timeout_seconds: $timeout}' >> "$tmp/single-scenarios.jsonl"
 done << 'EOF'
 issuance|15|Empty state becomes one Pebble-issued Certificate served for the whole Domain set.
 renewal|15|The next due Cycle replaces the serving Certificate and fingerprint.
@@ -524,8 +531,10 @@ jq -n \
   printf '## Coverage matrix\n\n'
   printf '| Scenario | Bats | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / LE staging |\n'
   printf '| --- | --- | --- | --- | --- | --- |\n'
-  jq -r '.scenarios[] |
-    "| \(.name) | unverified | "
+  jq -r '. as $root |
+    $root.tiers.bats.result as $bats |
+    $root.scenarios[] |
+    "| \(.name) | \($bats) | "
     + (if .layer == "single-node" then .result else "unverified" end)
     + " | "
     + (if .layer == "single-host-cluster-simulation" then .result else "unverified" end)

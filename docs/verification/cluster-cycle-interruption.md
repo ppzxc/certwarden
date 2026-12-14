@@ -63,4 +63,7 @@ The final line must be `private key scan: clean`.
 - Do not wait for the 1200-second lease. Inspect it, then revoke it during scenario cleanup.
 - The post-APISIX/pre-lock-release kill window is timing-sensitive and belongs to the manual tier; do not treat a missed window as success.
 - Admin proxy and signals are external fault injection. Product code has no test-only interruption hooks.
-- `scenario all` is nightly/manual, not PR `drive all`; keep it out of the fast PR path.
+- `scenario all` includes the manual timing-sensitive scenario and is not PR
+  `drive all`. Scheduled nightly CI uses `scenario nightly`, which leaves the
+  manual scenario unexecuted/`unverified`; run `scenario manual` or `scenario
+  all` only for an explicitly manual acceptance run.

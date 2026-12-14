@@ -162,17 +162,26 @@ unchanged.
 `post-apisix-pre-lock-release` is **timing-sensitive**: the proxy makes the
 post-write/pre-lock-release window observable, but the kill must land while
 the Cycle is blocked. It is assigned to the manual tier so an unattended
-run cannot mistake a missed window for success.
+scheduled run cannot mistake a missed window for success.
 
-Run one scenario (or all) against an already staged cluster:
+Run one scenario (or a tier group) against an already staged cluster:
 
 ```sh
 sh tests/e2e/cluster/run.sh up
 sh tests/e2e/cluster/run.sh scenario sigterm-active-cycle
-sh tests/e2e/cluster/run.sh scenario all
+sh tests/e2e/cluster/run.sh scenario nightly   # non-manual scenarios only
+sh tests/e2e/cluster/run.sh scenario manual    # manual scenarios only
+sh tests/e2e/cluster/run.sh scenario all        # every scenario
 sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
+
+The scheduled workflow sets `CW_E2E_NIGHTLY_INCLUDE_MANUAL=0`, so
+`run.sh nightly` executes the `nightly` group and leaves the manual scenario
+`unverified`. A `workflow_dispatch` run with `tier=manual` sets it to `1` and
+executes `scenario all`. The local `make test-e2e-cluster-nightly` wrapper
+defaults to `1` for a complete manually invoked matrix; set the variable to
+`0` to reproduce the scheduled selection.
 
 `scenarios/metadata.json` is the machine-readable input for the #23
 nightly/manual matrix: issue, tier, PR eligibility, timeout, expected
@@ -224,9 +233,12 @@ matrix because it intentionally destroys the run's disposable volumes.
 
 The unified workflow `.github/workflows/e2e-nightly.yml` runs on a schedule
 and `workflow_dispatch`. It runs Bats, single-Node E2E, the #18 PR core,
-#19 `failure-recovery`, #20 `scenario all`, #21 `etcd-quorum-nightly`, and
-#23 `restart-matrix`. It always uploads per-tier evidence and a coverage
-report. There is no per-ticket workflow.
+#19 `failure-recovery`, the #20 `nightly` scenario group, #21
+`etcd-quorum-nightly`, and #23 `restart-matrix`. Scheduled runs leave the
+manual timing-sensitive scenario unexecuted/`unverified`; a manual dispatch
+with `tier=manual` includes it through `scenario all`. The workflow always
+uploads per-tier evidence and a coverage report. There is no per-ticket
+workflow.
 
 ## Coverage report
 
