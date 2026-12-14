@@ -184,7 +184,9 @@ evidence. The report separates Bats, single Node, single-host cluster
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout. The coverage matrix shows the
-Bats result for the ACME-free branch/contract layer. The timing-sensitive
+Bats result for the ACME-free branch/contract layer; `tests/e2e/bats-coverage.json`
+declares that ownership per scenario, and a scenario without a declared Bats
+test remains `unverified` even when the suite passes. The timing-sensitive
 manual scenario remains `unverified` in a scheduled report that did not
 execute it.
 
