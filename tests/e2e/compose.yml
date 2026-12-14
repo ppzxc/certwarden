@@ -53,6 +53,8 @@ services:
       - --initial-cluster=default=http://etcd:2380
       - --initial-cluster-state=new
       - --initial-cluster-token=certwarden-e2e
+    volumes:
+      - etcd-data:/var/lib/etcd
     ports:
       - "${CW_E2E_ETCD_PORT:-22379}:2379"
     networks:
@@ -106,3 +108,4 @@ networks:
 
 volumes:
   acme-state:
+  etcd-data:
