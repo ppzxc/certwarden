@@ -707,18 +707,16 @@ cw_cmd_drive() {
 # Nightly/manual failure scenarios (#19). Loaded after the core harness so
 # scenario modules can reuse its staging, Cycle, and evidence primitives.
 cw_cluster_load_scenarios() {
-  for _cw_scenario_file in \
-    "$CW_E2E_CLUSTER_DIR"/scenarios/common.sh \
-    "$CW_E2E_CLUSTER_DIR"/scenarios/*.sh
-  do
+  _cw_scenario_common=$CW_E2E_CLUSTER_DIR/scenarios/common.sh
+  if [ -f "$_cw_scenario_common" ]; then
+    # shellcheck disable=SC1090
+    . "$_cw_scenario_common"
+  fi
+  for _cw_scenario_file in "$CW_E2E_CLUSTER_DIR"/scenarios/*.sh; do
     [ -f "$_cw_scenario_file" ] || continue
-    case $_cw_scenario_file in
-      */common.sh) ;;
-      *)
-        # shellcheck disable=SC1090
-        . "$_cw_scenario_file"
-        ;;
-    esac
+    [ "$_cw_scenario_file" = "$_cw_scenario_common" ] && continue
+    # shellcheck disable=SC1090
+    . "$_cw_scenario_file"
   done
 }
 

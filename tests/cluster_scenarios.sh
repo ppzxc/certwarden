@@ -39,7 +39,7 @@ for name in apisix-failure ca-dns-failure; do
     fail "$name does not expose its scenario entry function"
   grep -q 'cw_cluster_cycle' "$script" ||
     fail "$name does not drive the real run-cycle CLI"
-  grep -Eq 'cw_compose (stop|start|restart)' "$script" ||
+  grep -Eq 'cw_compose ' "$script" ||
     fail "$name does not use external Compose fault injection"
   grep -q 'cw_scenario_assert_unchanged' "$script" ||
     fail "$name does not assert the no-partial-write invariant"
@@ -64,6 +64,38 @@ for metadata in "$scenario_dir"/*.tier.json; do
   [ -f "$scenario_dir/$name.sh" ] ||
     fail "$metadata has no matching scenario script"
 done
+
+for script in "$scenario_dir"/*.sh; do
+  [ -f "$script" ] || continue
+  name=$(basename "$script" .sh)
+  [ "$name" = common ] && continue
+  [ -f "$scenario_dir/$name.tier.json" ] ||
+    fail "$script has no tier metadata"
+done
+
+grep -q 'cw_scenario_assert_not_serving' \
+  "$scenario_dir/apisix-failure.sh" ||
+  fail "apisix-failure does not prove the stopped APISIX is not serving"
+grep -q 'cw_scenario_keep_cycle' "$scenario_dir/apisix-failure.sh" ||
+  fail "apisix-failure does not prove a keep Cycle after restart"
+grep -q 'cw_cluster_assert_single_ssl' \
+  "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not bound SSL writes during failure"
+# The scenario matches literal shell parameter expansions.
+# shellcheck disable=SC2016
+grep -q 'cw_compose stop "$_cw_cdf_dependency"' \
+  "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not stop the dependency"
+# shellcheck disable=SC2016
+grep -q 'cw_compose start "$_cw_cdf_dependency"' \
+  "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not restore the dependency"
+# shellcheck disable=SC2016
+grep -q 'pebble pebble "$_cw_cdf_run_baseline" a b' \
+  "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not isolate the Pebble account state"
+grep -q 'challtestsrv challtestsrv' "$scenario_dir/ca-dns-failure.sh" ||
+  fail "ca-dns-failure does not exercise the DNS dependency"
 
 grep -q 'apisix-failure' "$root/tests/e2e/cluster/run.sh" ||
   fail "run.sh help does not mention apisix-failure"

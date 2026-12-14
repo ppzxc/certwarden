@@ -48,17 +48,29 @@ cw_scenario_fault() {
     >> "$_cw_scenario_fault_dir/faults.jsonl"
 }
 
+cw_scenario_probe_pebble() {
+  curl --silent --fail --max-time "${CW_E2E_DEPENDENCY_PROBE_TIMEOUT:-5}" \
+    --cacert "$CW_E2E_DIR/pebble.minica.pem" \
+    "https://127.0.0.1:$CW_E2E_PEBBLE_PORT/dir" > /dev/null 2>&1
+}
+
+cw_scenario_probe_challtestsrv() {
+  curl --silent --output /dev/null \
+    --max-time "${CW_E2E_DEPENDENCY_PROBE_TIMEOUT:-5}" \
+    "http://127.0.0.1:$CW_E2E_CHALLTESTSRV_HTTP_PORT/" > /dev/null 2>&1
+}
+
 cw_scenario_record_dependencies() {
   _cw_scenario_deps_name=$1
   _cw_scenario_deps_phase=$2
   _cw_scenario_deps_dir=$(cw_scenario_path "$_cw_scenario_deps_name")
   mkdir -p "$_cw_scenario_deps_dir/dependencies"
   _cw_scenario_deps_pebble=down
-  if cw_check_pebble; then
+  if cw_scenario_probe_pebble; then
     _cw_scenario_deps_pebble=up
   fi
   _cw_scenario_deps_challtestsrv=down
-  if cw_check_challtestsrv; then
+  if cw_scenario_probe_challtestsrv; then
     _cw_scenario_deps_challtestsrv=up
   fi
   _cw_scenario_deps_etcd1=down
@@ -314,6 +326,24 @@ cw_scenario_assert_serving_nodes() {
   done
 }
 
+cw_scenario_assert_not_serving() {
+  _cw_scenario_assert_down_name=$1
+  _cw_scenario_assert_down_phase=$2
+  _cw_scenario_assert_down_node=$3
+  _cw_scenario_assert_down_file=$(cw_scenario_path \
+    "$_cw_scenario_assert_down_name")/serving/$_cw_scenario_assert_down_phase-$_cw_scenario_assert_down_node.json
+  [ -f "$_cw_scenario_assert_down_file" ] || {
+    cw_fail "missing stopped-serving evidence for APISIX $_cw_scenario_assert_down_node"
+    return 1
+  }
+  jq -e '
+    .serving == false and ((.sha256 // "") | length == 0)
+  ' "$_cw_scenario_assert_down_file" > /dev/null || {
+    cw_fail "APISIX $_cw_scenario_assert_down_node still serves a Certificate"
+    return 1
+  }
+}
+
 cw_scenario_assert_serving_all() {
   cw_scenario_assert_serving_nodes "$1" "$2" "$3" 1 2 3
 }
@@ -327,7 +357,7 @@ cw_scenario_state() {
     /certwarden/issued/1 --print-value-only 2> /dev/null || true)
   if [ -n "$_cw_scenario_state_issued" ]; then
     _cw_scenario_state_key_hash=$(printf '%s' "$_cw_scenario_state_issued" |
-      jq -r '.key // empty' | sha256sum | awk '{print $1}')
+      jq -rj '.key // empty' | sha256sum | awk '{print $1}')
     _cw_scenario_state_chain_hash=$(printf '%s' "$_cw_scenario_state_issued" |
       jq -r '.fullchain // empty' | openssl x509 -noout \
         -fingerprint -sha256 2> /dev/null | sed 's/^.*=//' || true)
@@ -359,7 +389,7 @@ cw_scenario_state() {
         openssl x509 -noout -fingerprint -sha256 2> /dev/null |
         sed 's/^.*=//' || true)
       _cw_scenario_state_ssl_key_hash=$(printf '%s' \
-        "$_cw_scenario_state_body" | jq -r '.value.key // empty' |
+        "$_cw_scenario_state_body" | jq -rj '.value.key // empty' |
         sha256sum | awk '{print $1}')
       _cw_scenario_state_one=$(printf '%s' "$_cw_scenario_state_body" | jq \
         --arg cert_hash "$_cw_scenario_state_cert_hash" \
@@ -448,11 +478,45 @@ cw_scenario_assert_unchanged() {
 
 cw_scenario_assert_no_acme_log() {
   _cw_scenario_no_acme_log=$1
+  if [ ! -f "$_cw_scenario_no_acme_log" ]; then
+    cw_fail "missing keep-Cycle log"
+    return 1
+  fi
   if grep -Eq 'dns_cf|dns_challtestsrv|acme\.sh|ACME_ACCOUNT_EMAIL|ACME_SERVER' \
     "$_cw_scenario_no_acme_log" 2> /dev/null; then
     cw_fail "ACME was invoked during a keep Cycle"
     return 1
   fi
+}
+
+cw_scenario_assert_dependency_failure() {
+  _cw_scenario_dep_failure_name=$1
+  _cw_scenario_dep_failure_log=$2
+  [ -f "$_cw_scenario_dep_failure_log" ] || {
+    cw_fail "missing failed Cycle log for $_cw_scenario_dep_failure_name"
+    return 1
+  }
+  case $_cw_scenario_dep_failure_name in
+    pebble)
+      if ! grep -Eq 'Cannot init API.*pebble:14000' \
+        "$_cw_scenario_dep_failure_log"; then
+        cw_fail "forced renew did not fail at the Pebble CA endpoint"
+        return 1
+      fi
+      ;;
+    challtestsrv)
+      if ! grep -Eqi \
+        'challtestsrv.*(failed|refused|resolve|error)|(failed|refused|resolve|error).*challtestsrv' \
+        "$_cw_scenario_dep_failure_log"; then
+        cw_fail "forced renew did not fail at the challtestsrv DNS endpoint"
+        return 1
+      fi
+      ;;
+    *)
+      cw_fail "unknown dependency failure $_cw_scenario_dep_failure_name"
+      return 1
+      ;;
+  esac
 }
 
 cw_scenario_converged_fingerprint() {
@@ -497,7 +561,9 @@ cw_scenario_ensure_base() {
     /certwarden/issued/1 --print-value-only 2> /dev/null || true)
   if [ -n "$_cw_scenario_ensure_current" ] &&
     [ -n "$_cw_scenario_ensure_issued" ]; then
+    cw_cluster_assert_issued_namespace || return 1
     cw_assert_issued_copy 1 || return 1
+    cw_cluster_assert_single_ssl || return 1
     cw_assert_lock_clear || return 1
     return 0
   fi
@@ -621,6 +687,10 @@ cw_scenario_restore_services() {
   mkdir -p "$_cw_scenario_restore_dir"
   _cw_scenario_restore_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_scenario_restore_rc=0
+  # A previous failed scenario may have left a dependency paused.
+  cw_compose unpause etcd1 etcd2 etcd3 pebble challtestsrv \
+    apisix1 apisix2 apisix3 \
+    >> "$_cw_scenario_restore_dir/compose-faults.log" 2>&1 || true
   cw_compose start etcd1 etcd2 etcd3 pebble challtestsrv \
     apisix1 apisix2 apisix3 \
     >> "$_cw_scenario_restore_dir/compose-faults.log" 2>&1 ||
@@ -641,8 +711,8 @@ cw_scenario_restore_services() {
       "$_cw_scenario_restore_etcd_port" || return 1
   done
   cw_wait_for "etcd quorum" cw_cluster_check_quorum || return 1
-  cw_wait_for Pebble cw_check_pebble || return 1
-  cw_wait_for challtestsrv cw_check_challtestsrv || return 1
+  cw_wait_for Pebble cw_scenario_probe_pebble || return 1
+  cw_wait_for challtestsrv cw_scenario_probe_challtestsrv || return 1
   for _cw_scenario_restore_apisix_port in \
     "$CW_E2E_APISIX1_ADMIN_PORT" \
     "$CW_E2E_APISIX2_ADMIN_PORT" \

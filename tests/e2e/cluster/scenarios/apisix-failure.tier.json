@@ -25,7 +25,8 @@
     "restart apisix1 apisix2 apisix3"
   ],
   "assertions": [
-    "two surviving APISIXes keep serving the baseline Certificate",
+    "the stopped APISIX no longer serves a Certificate",
+    "the two surviving APISIXes keep serving the baseline Certificate",
     "a write-required Cycle on a surviving Node succeeds",
     "the restarted APISIX converges to the same fingerprint",
     "all-APISIX restart restores the same Certificate from intact etcd",

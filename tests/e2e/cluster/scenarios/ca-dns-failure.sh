@@ -1,13 +1,15 @@
 #!/bin/sh
 # Nightly/manual: CA or DNS dependency failure during a forced renew.
 # Proves no partial issued-copy/SSL writes, serving continuity, and recovery
-# on the next Cycle. Faults are external Compose stops only.
+# on the next Cycle. Faults are external Compose lifecycle actions only.
 
 cw_scenario_ca_dns_failure_case() {
   _cw_cdf_name=$1
   _cw_cdf_dependency=$2
   _cw_cdf_label=$3
   _cw_cdf_baseline=$4
+  _cw_cdf_failure_node=$5
+  _cw_cdf_recovery_node=$6
   _cw_cdf_sni=alpha.certwarden.test
   _cw_cdf_dir=$(cw_scenario_path "$_cw_cdf_name")
   _cw_cdf_before="$_cw_cdf_dir/state/$_cw_cdf_label-before.json"
@@ -21,8 +23,8 @@ cw_scenario_ca_dns_failure_case() {
   _cw_cdf_rc=0
   cw_compose stop "$_cw_cdf_dependency" \
     >> "$_cw_cdf_dir/compose-faults.log" 2>&1 || _cw_cdf_rc=$?
-  cw_scenario_fault "$_cw_cdf_name" stop "$_cw_cdf_dependency" \
-    "$_cw_cdf_rc" "$_cw_cdf_started" \
+  cw_scenario_fault "$_cw_cdf_name" stop \
+    "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$_cw_cdf_rc" -eq 0 ] || return 1
   cw_scenario_record_dependencies \
@@ -30,13 +32,19 @@ cw_scenario_ca_dns_failure_case() {
 
   _cw_cdf_attempt="ca-dns-failure-$_cw_cdf_label-attempt"
   _cw_cdf_attempt_rc=0
-  cw_cluster_cycle a "$_cw_cdf_attempt" \
+  cw_cluster_cycle "$_cw_cdf_failure_node" "$_cw_cdf_attempt" \
     -e RENEW_THRESHOLD_DAYS=30 || _cw_cdf_attempt_rc=$?
   [ "$_cw_cdf_attempt_rc" -ne 0 ] || {
     cw_fail "$_cw_cdf_dependency failure did not fail the forced renew Cycle"
     return 1
   }
+  cw_scenario_assert_dependency_failure \
+    "$_cw_cdf_label" \
+    "$CW_E2E_RUN_DIR/cycles/$_cw_cdf_attempt.log" || return 1
   cw_scenario_state "$_cw_cdf_name" "$_cw_cdf_label-failed" || return 1
+  cw_cluster_assert_issued_namespace || return 1
+  cw_assert_issued_copy 1 || return 1
+  cw_cluster_assert_single_ssl || return 1
   cw_scenario_record_serving_all \
     "$_cw_cdf_name" "$_cw_cdf_label-failed" "$_cw_cdf_sni" || return 1
   cw_scenario_assert_serving_all \
@@ -52,16 +60,16 @@ cw_scenario_ca_dns_failure_case() {
   _cw_cdf_rc=0
   cw_compose start "$_cw_cdf_dependency" \
     >> "$_cw_cdf_dir/compose-faults.log" 2>&1 || _cw_cdf_rc=$?
-  cw_scenario_fault "$_cw_cdf_name" start "$_cw_cdf_dependency" \
-    "$_cw_cdf_rc" "$_cw_cdf_started" \
+  cw_scenario_fault "$_cw_cdf_name" start \
+    "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$_cw_cdf_rc" -eq 0 ] || return 1
   case $_cw_cdf_dependency in
     pebble)
-      cw_wait_for Pebble cw_check_pebble || return 1
+      cw_wait_for Pebble cw_scenario_probe_pebble || return 1
       ;;
     challtestsrv)
-      cw_wait_for challtestsrv cw_check_challtestsrv || return 1
+      cw_wait_for challtestsrv cw_scenario_probe_challtestsrv || return 1
       ;;
     *)
       cw_fail "unknown dependency $_cw_cdf_dependency"
@@ -72,7 +80,7 @@ cw_scenario_ca_dns_failure_case() {
     "$_cw_cdf_name" "$_cw_cdf_label-restored" || return 1
 
   _cw_cdf_recovery="ca-dns-failure-$_cw_cdf_label-recovery"
-  cw_cluster_cycle b "$_cw_cdf_recovery" \
+  cw_cluster_cycle "$_cw_cdf_recovery_node" "$_cw_cdf_recovery" \
     -e RENEW_THRESHOLD_DAYS=30 || return 1
   cw_assert_no_cloudflare \
     "$CW_E2E_RUN_DIR/cycles/$_cw_cdf_recovery.log" || return 1
@@ -111,12 +119,17 @@ cw_scenario_ca_dns_failure_case() {
     --arg recovered "$_cw_cdf_new" \
     --argjson issued_before "$_cw_cdf_before_recorded" \
     --argjson issued_after "$_cw_cdf_after_recorded" \
+    --arg failure_node "$_cw_cdf_failure_node" \
+    --arg recovery_node "$_cw_cdf_recovery_node" \
     '{dependency: $dependency, result: $result,
+      failure_node: $failure_node, recovery_node: $recovery_node,
       failed_cycle_rc: $attempt_rc, baseline_sha256: $baseline,
       recovered_sha256: $recovered,
       issued_recorded_at_before: $issued_before,
       issued_recorded_at_after: $issued_after,
-      no_partial_writes: true, serving_unchanged_during_failure: true}' \
+      lock_clear: true, no_partial_writes: true,
+      issued_namespace_unchanged: true, ssl_namespace_unchanged: true,
+      serving_unchanged_during_failure: true}' \
     > "$_cw_cdf_dir/state/$_cw_cdf_label-result.json"
   _CW_SCENARIO_CA_DNS_NEW_FP=$_cw_cdf_new
   return 0
@@ -129,7 +142,7 @@ cw_scenario_ca_dns_failure_run() {
   cw_scenario_restore_services "$_cw_cdf_name" initial || return 1
   cw_scenario_ensure_base "$_cw_cdf_name" "$_cw_cdf_sni" || return 1
 
-  _cw_cdf_baseline=$(cw_scenario_wait_converged \
+  _cw_cdf_run_baseline=$(cw_scenario_wait_converged \
     "$_cw_cdf_name" baseline "$_cw_cdf_sni" \
     "$CW_E2E_APISIX1_SSL_PORT" \
     "$CW_E2E_APISIX2_SSL_PORT" \
@@ -141,21 +154,21 @@ cw_scenario_ca_dns_failure_run() {
 
   _CW_SCENARIO_CA_DNS_NEW_FP=
   cw_scenario_ca_dns_failure_case \
-    "$_cw_cdf_name" pebble pebble "$_cw_cdf_baseline" || return 1
+    "$_cw_cdf_name" pebble pebble "$_cw_cdf_run_baseline" a b || return 1
   [ -n "$_CW_SCENARIO_CA_DNS_NEW_FP" ] || return 1
-  _cw_cdf_after_pebble=$_CW_SCENARIO_CA_DNS_NEW_FP
+  _cw_cdf_run_after_pebble=$_CW_SCENARIO_CA_DNS_NEW_FP
 
   _CW_SCENARIO_CA_DNS_NEW_FP=
   cw_scenario_ca_dns_failure_case \
     "$_cw_cdf_name" challtestsrv challtestsrv \
-    "$_cw_cdf_after_pebble" || return 1
+    "$_cw_cdf_run_after_pebble" c b || return 1
   [ -n "$_CW_SCENARIO_CA_DNS_NEW_FP" ] || return 1
-  _cw_cdf_after_challtestsrv=$_CW_SCENARIO_CA_DNS_NEW_FP
+  _cw_cdf_run_after_challtestsrv=$_CW_SCENARIO_CA_DNS_NEW_FP
 
   _cw_cdf_extra=$(jq -n \
-    --arg baseline "$_cw_cdf_baseline" \
-    --arg after_pebble "$_cw_cdf_after_pebble" \
-    --arg after_challtestsrv "$_cw_cdf_after_challtestsrv" \
+    --arg baseline "$_cw_cdf_run_baseline" \
+    --arg after_pebble "$_cw_cdf_run_after_pebble" \
+    --arg after_challtestsrv "$_cw_cdf_run_after_challtestsrv" \
     '{baseline_sha256: $baseline,
       after_pebble_recovery_sha256: $after_pebble,
       after_challtestsrv_recovery_sha256: $after_challtestsrv,
@@ -167,6 +180,8 @@ cw_scenario_ca_dns_failure_run() {
         "ca-dns-failure-pebble-recovery",
         "ca-dns-failure-challtestsrv-recovery"
       ],
+      failure_nodes: {pebble: "a", challtestsrv: "c"},
+      recovery_node: "b",
       private_key_scan: "security/private-key-scan.txt"}')
   _cw_scenario_cdf_extra=$_cw_cdf_extra
   return 0

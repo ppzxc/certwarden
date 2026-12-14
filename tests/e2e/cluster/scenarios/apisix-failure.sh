@@ -37,6 +37,8 @@ cw_scenario_apisix_failure_run() {
     "$CW_E2E_APISIX1_SSL_PORT" "$_cw_af_sni" || return 1
   cw_scenario_record_serving "$_cw_af_name" apisix2-stopped 2 \
     "$CW_E2E_APISIX2_SSL_PORT" "$_cw_af_sni" || true
+  cw_scenario_assert_not_serving \
+    "$_cw_af_name" apisix2-stopped 2 || return 1
   cw_scenario_record_serving "$_cw_af_name" apisix2-stopped 3 \
     "$CW_E2E_APISIX3_SSL_PORT" "$_cw_af_sni" || return 1
   cw_scenario_assert_serving_nodes \
@@ -60,6 +62,8 @@ cw_scenario_apisix_failure_run() {
     "$CW_E2E_APISIX1_SSL_PORT" "$_cw_af_sni" || return 1
   cw_scenario_record_serving "$_cw_af_name" survivor-write 2 \
     "$CW_E2E_APISIX2_SSL_PORT" "$_cw_af_sni" || true
+  cw_scenario_assert_not_serving \
+    "$_cw_af_name" survivor-write 2 || return 1
   cw_scenario_record_serving "$_cw_af_name" survivor-write 3 \
     "$CW_E2E_APISIX3_SSL_PORT" "$_cw_af_sni" || return 1
   cw_scenario_assert_serving_nodes \
@@ -127,12 +131,21 @@ cw_scenario_apisix_failure_run() {
   cw_scenario_record_dependencies \
     "$_cw_af_name" keep-after-restart || return 1
 
+  _cw_af_keep_result_file=$_cw_af_dir/state/apisix-failure-keep-after-restart-result.json
+  [ -s "$_cw_af_keep_result_file" ] || {
+    cw_fail "missing keep-Cycle result evidence"
+    return 1
+  }
+  _cw_af_keep_result=$(cat "$_cw_af_keep_result_file")
   _cw_af_extra=$(jq -n \
     --arg baseline "$_cw_af_baseline" \
     --arg renewed "$_cw_af_renewed" \
+    --argjson keep_result "$_cw_af_keep_result" \
     '{baseline_sha256: $baseline, renewed_sha256: $renewed,
-      write_cycle: "apisix-failure-write",
-      keep_cycle: "apisix-failure-keep-after-restart",
+      surviving_nodes: [1, 3], stopped_apisix: 2,
+      write_cycle: "apisix-failure-write", write_cycle_node: "a",
+      keep_cycle: "apisix-failure-keep-after-restart", keep_cycle_node: "b",
+      lock_clear: true, keep_cycle_result: $keep_result,
       private_key_scan: "security/private-key-scan.txt"}')
   _cw_scenario_af_extra=$_cw_af_extra
   return 0

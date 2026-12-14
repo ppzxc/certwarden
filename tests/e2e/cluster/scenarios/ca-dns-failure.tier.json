@@ -20,15 +20,18 @@
     "challtestsrv"
   ],
   "faults": [
-    "stop pebble",
-    "start pebble",
+    "pause pebble",
+    "unpause pebble",
     "stop challtestsrv",
     "start challtestsrv"
   ],
   "assertions": [
     "a forced renew Cycle exits non-zero while the CA or DNS dependency is down",
     "no issued-copy, SSL resource, or lock change is written by the failed Cycle",
+    "the failed Cycle leaves exactly one issued copy and one SSL resource per APISIX",
     "all three APISIXes keep serving the existing Certificate during the failure",
-    "the next Cycle after dependency restore succeeds and all APISIXes converge"
+    "the next Cycle after dependency restore succeeds and all APISIXes converge",
+    "Pebble is paused rather than restarted so its in-memory CA accounts survive",
+    "fresh failure Nodes keep stale ACME accounts from masking CA/DNS failures"
   ]
 }

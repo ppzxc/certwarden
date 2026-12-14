@@ -40,7 +40,8 @@ the schema stable: `schema: 1`, and one metadata file per scenario script.
 ### `apisix-failure`
 
 1. Ensure a baseline Certificate is served identically by all three APISIXes.
-2. `docker compose stop apisix2`; APISIX 1 and 3 keep serving the baseline.
+2. `docker compose stop apisix2`; APISIX 2 must stop serving while APISIX 1
+   and 3 keep serving the baseline.
 3. Run a forced write-required Cycle on surviving Node A
    (`RENEW_THRESHOLD_DAYS=30`); it must succeed and change the serving
    Certificate on the two survivors.
@@ -55,12 +56,18 @@ the schema stable: `schema: 1`, and one metadata file per scenario script.
 ### `ca-dns-failure`
 
 Runs the same failure/recovery contract twice, once for `pebble` and once for
-`challtestsrv`:
+`challtestsrv`. Pebble keeps accounts in memory, so restarting it invalidates
+ACME accounts on Nodes that registered before the restart. The Pebble case
+therefore fails on Node A and recovers on never-used Node B; the challtestsrv
+case then fails on never-used Node C and recovers on B. This keeps a stale ACME
+account from masquerading as the injected DNS failure.
 
 1. Record baseline issued-copy/SSL/lock state and all serving fingerprints.
 2. `docker compose stop <dependency>` and run a forced renew Cycle
-   (`RENEW_THRESHOLD_DAYS=30`). It must exit non-zero.
-3. Assert no partial issued-copy or SSL write, lock is clear, and all three
+   (`RENEW_THRESHOLD_DAYS=30`). It must exit non-zero, and its log must show
+   the injected dependency endpoint failing.
+3. Assert no partial issued-copy or SSL write, exactly one issued copy and
+   one SSL resource per APISIX remain, the lock is clear, and all three
    APISIXes still serve the baseline Certificate.
 4. `docker compose start <dependency>` and wait for readiness.
 5. Run the next Cycle. It must succeed, record a new issued copy, and converge

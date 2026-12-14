@@ -56,3 +56,33 @@ Evidence lives under `.e2e-evidence/cluster-<run-id>/` by default, outside
 key, sanitizes Compose logs, and removes any file containing a private-key
 block before writing the manifest. `down` removes only the run's Compose
 project and preserves the evidence.
+
+## Nightly/manual failure scenarios (#19)
+
+`scenarios/` contains reusable failure-recovery scenarios. They are not part
+of the PR-core `drive all`; ticket #23 owns the unified nightly/manual
+workflow and coverage aggregation.
+
+```sh
+sh tests/e2e/cluster/run.sh drive apisix-failure
+sh tests/e2e/cluster/run.sh drive ca-dns-failure
+sh tests/e2e/cluster/run.sh drive failure-recovery   # both, in order
+```
+
+- `apisix-failure`: stop one APISIX while the other two keep serving, complete
+  a write-required Cycle from a surviving Node, verify the restarted APISIX
+  converges, restart all APISIXes with intact etcd, and prove no unnecessary
+  issuance/write with a keep Cycle.
+- `ca-dns-failure`: stop Pebble, then stop challtestsrv, during forced
+  renew. Each failed Cycle must be non-zero with no issued-copy/SSL/lock
+  change and the existing serving Certificate intact; the next Cycle after
+  restore must succeed and converge all three APISIXes. The cases use
+  different Nodes so Pebble's in-memory account reset cannot mask the DNS
+  failure with a stale ACME account.
+
+Each scenario has `scenarios/<name>.tier.json` metadata (`tier: nightly`,
+`manual: true`, simulation label, entrypoints, faults, assertions) for #23.
+Scenario evidence is under the run's `scenarios/<name>/` directory:
+`result.json`, `faults.jsonl`, `dependencies/`, `serving/`, and `state/`.
+It uses the same redaction and private-key scan as the rest of the run.
+See `scenarios/README.md` for the full contract.

@@ -32,8 +32,6 @@ EOF
   # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"
   cw_cluster_defaults
-  # shellcheck disable=SC1091
-  . "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/common.sh"
 }
 
 write_state() {
@@ -64,6 +62,18 @@ write_state() {
       },
       lock: {state: "clear", marker: ""}
     }' > "$_state_path"
+}
+
+@test "cluster harness loads common helpers and both scenarios" {
+  for function_name in \
+    cw_scenario_path \
+    cw_scenario_assert_unchanged \
+    cw_scenario_apisix_failure \
+    cw_scenario_ca_dns_failure
+  do
+    run command -v "$function_name"
+    [ "$status" -eq 0 ] || return 1
+  done
 }
 
 @test "scenario tier metadata marks both failure scenarios nightly/manual" {
@@ -138,9 +148,24 @@ write_state() {
   [ "$status" -eq 0 ]
 }
 
+@test "a stopped APISIX must not be serving" {
+  _serving_dir=$CW_E2E_RUN_DIR/scenarios/apisix-failure/serving
+  mkdir -p "$_serving_dir"
+  jq -n '{serving: false, sha256: "", not_after: ""}' \
+    > "$_serving_dir/apisix2-stopped-2.json"
+
+  run cw_scenario_assert_not_serving apisix-failure apisix2-stopped 2
+  [ "$status" -eq 0 ]
+
+  jq -n '{serving: true, sha256: "unexpected"}' \
+    > "$_serving_dir/apisix2-stopped-2.json"
+  run cw_scenario_assert_not_serving apisix-failure apisix2-stopped 2
+  [ "$status" -ne 0 ]
+}
+
 @test "dependency status records CA, DNS, etcd, and every APISIX" {
-  cw_check_pebble() { return 1; }
-  cw_check_challtestsrv() { return 0; }
+  cw_scenario_probe_pebble() { return 1; }
+  cw_scenario_probe_challtestsrv() { return 0; }
   cw_cluster_etcd_health_port() {
     [ "$1" != "${CW_E2E_ETCD2_PORT:-32380}" ]
   }
@@ -165,6 +190,94 @@ write_state() {
     and .simulation == true
   ' "$_deps"
   [ "$status" -eq 0 ]
+}
+
+@test "failed dependency Cycles must identify the injected endpoint" {
+  _pebble_log=$BATS_TEST_TMPDIR/pebble-failure.log
+  _dns_log=$BATS_TEST_TMPDIR/challtestsrv-failure.log
+  _stale_log=$BATS_TEST_TMPDIR/stale-account.log
+  printf '%s\n' 'Cannot init API for: https://pebble:14000/dir' \
+    > "$_pebble_log"
+  printf '%s\n' \
+    'curl: (7) Failed to connect to challtestsrv port 8055' \
+    > "$_dns_log"
+  printf '%s\n' \
+    'Account https://pebble:14000/my-account/old not found.' \
+    > "$_stale_log"
+
+  run cw_scenario_assert_dependency_failure pebble "$_pebble_log"
+  [ "$status" -eq 0 ]
+  run cw_scenario_assert_dependency_failure challtestsrv "$_dns_log"
+  [ "$status" -eq 0 ]
+
+  run cw_scenario_assert_dependency_failure pebble "$_stale_log"
+  [ "$status" -ne 0 ]
+  run cw_scenario_assert_dependency_failure challtestsrv "$_stale_log"
+  [ "$status" -ne 0 ]
+  run cw_scenario_assert_dependency_failure pebble "$_dns_log"
+  [ "$status" -ne 0 ]
+  run cw_scenario_assert_dependency_failure challtestsrv "$_pebble_log"
+  [ "$status" -ne 0 ]
+}
+
+@test "scenario state keeps key fingerprints but redacts private keys" {
+  _public_cert=$(cat "$CERTWARDEN_ROOT/tests/e2e/pebble.minica.pem")
+  _issued_key=ISSUED_PRIVATE_KEY_SENTINEL
+  _admin_key=ADMIN_PRIVATE_KEY_SENTINEL
+  _issued_json=$(jq -n \
+    --arg key "$_issued_key" \
+    --arg cert "$_public_cert" \
+    '{recorded_at: 123, key: $key, fullchain: $cert}')
+  _expected_key_bytes=${#_issued_key}
+  _expected_key_hash=$(printf '%s' "$_issued_key" |
+    sha256sum | awk '{print $1}')
+  _expected_admin_hash=$(printf '%s' "$_admin_key" |
+    sha256sum | awk '{print $1}')
+
+  cw_etcdctl() {
+    case ${2:-} in
+      /certwarden/issued/1)
+        printf '%s' "$_issued_json"
+        ;;
+      /locks/certwarden)
+        printf ''
+        ;;
+      *)
+        return 1
+        ;;
+    esac
+  }
+  cw_cluster_admin_request_for() {
+    jq -n --arg cert "$_public_cert" --arg key "$_admin_key" \
+      '{value: {update_time: 99, cert: $cert, key: $key}}'
+  }
+  cw_record_issued() { return 0; }
+  cw_cluster_record_apisix_all() { return 0; }
+  cw_record_lock() { return 0; }
+
+  run cw_scenario_state apisix-failure redaction
+  [ "$status" -eq 0 ]
+
+  _state_file=$CW_E2E_RUN_DIR/scenarios/apisix-failure/state/redaction.json
+  [ -f "$_state_file" ]
+  run jq -e \
+    --arg issued_hash "$_expected_key_hash" \
+    --arg admin_hash "$_expected_admin_hash" \
+    --argjson issued_bytes "$_expected_key_bytes" '
+      .issued.present == true
+      and .issued.key_sha256 == $issued_hash
+      and .issued.key_bytes == $issued_bytes
+      and (.ssl | length) == 3
+      and .ssl["1"].key_sha256 == $admin_hash
+      and .ssl["2"].key_sha256 == $admin_hash
+      and .ssl["3"].key_sha256 == $admin_hash
+      and .lock.state == "clear"
+    ' "$_state_file"
+  [ "$status" -eq 0 ]
+  if grep -R -q 'PRIVATE_KEY_SENTINEL' \
+    "$CW_E2E_RUN_DIR/scenarios/apisix-failure"; then
+    return 1
+  fi
 }
 
 @test "scenario faults are timestamped external Compose actions" {
