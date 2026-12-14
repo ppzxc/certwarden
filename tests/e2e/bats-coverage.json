@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "description": "Per-scenario ACME-free Bats branch/contract ownership. Paths are relative to the repository root; live ACME and serving proof remains in the E2E layers.",
+  "scenarios": {
+    "issuance": [
+      "tests/cycle.bats",
+      "tests/e2e_harness.bats"
+    ],
+    "renewal": [
+      "tests/cycle.bats",
+      "tests/deploy_expiry.bats",
+      "tests/e2e_harness.bats"
+    ],
+    "keep": [
+      "tests/cycle.bats",
+      "tests/deploy_expiry.bats",
+      "tests/e2e_harness.bats"
+    ],
+    "recovery": [
+      "tests/cycle.bats",
+      "tests/deploy_expiry.bats",
+      "tests/e2e_harness.bats"
+    ],
+    "restart-process": [
+      "tests/e2e_harness.bats"
+    ],
+    "recreate-preserve": [
+      "tests/e2e_harness.bats"
+    ],
+    "reinit-volumes": [
+      "tests/e2e_harness.bats"
+    ],
+    "contention": [
+      "tests/e2e_cluster_harness.bats",
+      "tests/e2e_cluster_scenarios.bats"
+    ],
+    "contexts": [
+      "tests/e2e_cluster_harness.bats"
+    ],
+    "propagation": [
+      "tests/e2e_cluster_harness.bats"
+    ],
+    "etcd-one-member-down": [
+      "tests/e2e_cluster_quorum.bats"
+    ],
+    "etcd-quorum-loss": [
+      "tests/e2e_cluster_quorum.bats"
+    ],
+    "etcd-rolling-restart": [
+      "tests/e2e_cluster_quorum.bats"
+    ],
+    "apisix-failure": [
+      "tests/e2e_failure_scenarios.bats"
+    ],
+    "ca-dns-failure": [
+      "tests/e2e_failure_scenarios.bats"
+    ],
+    "sigterm-active-cycle": [
+      "tests/e2e_cluster_scenarios.bats"
+    ],
+    "sigkill-lock-lease": [
+      "tests/e2e_cluster_scenarios.bats"
+    ],
+    "cross-node-deploy-recovery": [
+      "tests/e2e_cluster_scenarios.bats"
+    ],
+    "pre-issued-failure": [
+      "tests/e2e_cluster_scenarios.bats"
+    ],
+    "post-apisix-pre-lock-release": [
+      "tests/e2e_cluster_scenarios.bats"
+    ],
+    "cluster-restart-process": [
+      "tests/e2e_restart_matrix.bats"
+    ],
+    "cluster-recreate-preserve": [
+      "tests/e2e_restart_matrix.bats"
+    ],
+    "cluster-restart-simultaneous": [
+      "tests/e2e_restart_matrix.bats"
+    ],
+    "cluster-restart-ordered": [
+      "tests/e2e_restart_matrix.bats"
+    ],
+    "cluster-reinit-volumes": [
+      "tests/e2e_restart_matrix.bats"
+    ],
+    "restart-matrix": [
+      "tests/e2e_restart_matrix.bats"
+    ]
+  }
+}

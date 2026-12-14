@@ -24,6 +24,8 @@ Options:
   --single-run DIR       Explicit single-Node run directory.
   --cluster-run DIR      Explicit cluster run directory.
   --bats-result FILE     Bats result: "success"/"failure" or JSON .result.
+  --bats-coverage FILE   Per-scenario Bats ownership map
+                         (default: tests/e2e/bats-coverage.json).
   --tier NAME            Workflow tier (default: nightly).
   --timeout-seconds N    Workflow timeout recorded in the report.
   --duration-seconds N   Workflow duration recorded in the report.
@@ -45,6 +47,7 @@ output_dir=
 single_run=
 cluster_run=
 bats_result_file=
+bats_coverage_file=$CW_E2E_ROOT/tests/e2e/bats-coverage.json
 workflow_tier=nightly
 timeout_seconds=0
 duration_seconds=0
@@ -76,6 +79,11 @@ while [ "$#" -gt 0 ]; do
     --bats-result)
       [ "$#" -ge 2 ] || fail "$1 requires a value"
       bats_result_file=$2
+      shift 2
+      ;;
+    --bats-coverage)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      bats_coverage_file=$2
       shift 2
       ;;
     --tier)
@@ -125,6 +133,16 @@ mkdir -p "$output_dir"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
+
+[ -f "$bats_coverage_file" ] ||
+  fail "missing Bats coverage map: $bats_coverage_file"
+jq -e '
+  .schema == 1
+  and (.scenarios | type == "object")
+  and all(.scenarios[]; type == "array" and all(.[]; type == "string"))
+' "$bats_coverage_file" > /dev/null ||
+  fail "invalid Bats coverage map: $bats_coverage_file"
+jq -c '.scenarios' "$bats_coverage_file" > "$tmp/bats-map.json"
 
 cw_coverage_resolve_run() {
   _cw_resolve_root=$1
@@ -192,6 +210,18 @@ cw_coverage_scenario_result() {
         "$_cw_result_file" 2> /dev/null || true)
       _cw_result_timeout=$(jq -r '.timeout_seconds // empty' \
         "$_cw_result_file" 2> /dev/null || true)
+      if [ -f "$_cw_result_run/features/$_cw_result_name.json" ]; then
+        if [ -z "$_cw_result_duration" ]; then
+          _cw_result_duration=$(jq -r '.duration_seconds // empty' \
+            "$_cw_result_run/features/$_cw_result_name.json" \
+            2> /dev/null || true)
+        fi
+        if [ -z "$_cw_result_timeout" ]; then
+          _cw_result_timeout=$(jq -r '.timeout_seconds // empty' \
+            "$_cw_result_run/features/$_cw_result_name.json" \
+            2> /dev/null || true)
+        fi
+      fi
     fi
   fi
   printf '%s\t%s\t%s\t%s\n' \
@@ -315,12 +345,15 @@ jq -c '.[]' "$tmp/merged.json" | while IFS= read -r _cw_scenario; do
     *) _cw_timeout_json=$_cw_timeout ;;
   esac
   printf '%s' "$_cw_scenario" | jq -c \
+    --slurpfile bats "$tmp/bats-map.json" \
     --arg layer single-host-cluster-simulation \
     --arg result "$_cw_result" \
     --arg evidence "$_cw_evidence" \
     --argjson result_duration "$_cw_duration_json" \
     --argjson result_timeout "$_cw_timeout_json" \
-    '. + {
+    '($bats[0][.name] // []) as $bats_files |
+    . + {
+      bats: $bats_files,
       layer: $layer,
       result: $result,
       evidence: $evidence,
@@ -352,6 +385,7 @@ do
     *) _cw_single_timeout_json=$_cw_single_timeout ;;
   esac
   jq -n \
+    --slurpfile bats "$tmp/bats-map.json" \
     --arg name "$_cw_single_name" \
     --argjson issue "$_cw_single_issue" \
     --arg description "$_cw_single_description" \
@@ -359,7 +393,9 @@ do
     --arg evidence "$_cw_single_evidence" \
     --argjson duration "$_cw_single_duration_json" \
     --argjson timeout "$_cw_single_timeout_json" \
-    '{name: $name, issue: $issue, tier: "pr", manual: true,
+    '($bats[0][$name] // []) as $bats_files |
+    {name: $name, issue: $issue, tier: "pr", manual: true,
+      bats: $bats_files,
       layer: "single-node",
       entrypoint: ("sh tests/e2e/run.sh drive " + $name),
       description: $description, result: $result,
@@ -532,9 +568,11 @@ jq -n \
   printf '| Scenario | Bats | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / LE staging |\n'
   printf '| --- | --- | --- | --- | --- | --- |\n'
   jq -r '. as $root |
-    $root.tiers.bats.result as $bats |
+    $root.tiers.bats.result as $bats_suite |
     $root.scenarios[] |
-    "| \(.name) | \($bats) | "
+    (if ((.bats // []) | length) > 0 then $bats_suite
+      else "unverified" end) as $bats_result |
+    "| \(.name) | \($bats_result) | "
     + (if .layer == "single-node" then .result else "unverified" end)
     + " | "
     + (if .layer == "single-host-cluster-simulation" then .result else "unverified" end)

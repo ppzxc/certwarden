@@ -7,6 +7,9 @@ cw_contention_run_node() {
 }
 
 cw_scenario_contention() {
+  _cw_contention_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_contention_started_epoch=$(date +%s)
+  _cw_contention_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-300}
   _cw_contention_dir=$(cw_cluster_scenario_dir contention) || return 1
   _cw_contention_batch_rc=0
   cw_cluster_assert_empty || return 1
@@ -77,13 +80,23 @@ cw_scenario_contention() {
   jq -s \
     --arg leader "$_cw_contention_leader" \
     --arg sni alpha.certwarden.test \
-    '{leader: $leader, sni: $sni, nodes: .}' \
+    --arg started_at "$_cw_contention_started_at" \
+    --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration_seconds \
+    "$(($(date +%s) - _cw_contention_started_epoch))" \
+    --argjson timeout_seconds "$_cw_contention_timeout" \
+    '{leader: $leader, sni: $sni, started_at: $started_at,
+      finished_at: $finished_at, duration_seconds: $duration_seconds,
+      timeout_seconds: $timeout_seconds, nodes: .}' \
     "$_cw_contention_dir"/node-?.json \
     > "$_cw_contention_dir/result.json"
   cw_cluster_record_etcd || true
 }
 
 cw_scenario_keep() {
+  _cw_keep_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_keep_started_epoch=$(date +%s)
+  _cw_keep_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-180}
   _cw_keep_node=${1:-}
   if [ -z "$_cw_keep_node" ]; then
     cw_cluster_scenario_roles_load || {
@@ -147,11 +160,19 @@ cw_scenario_keep() {
     --argjson recorded_after "$_cw_keep_after_recorded" \
     --argjson ssl_update_before "$_cw_keep_before_update" \
     --argjson ssl_update_after "$_cw_keep_after_update" \
+    --arg started_at "$_cw_keep_started_at" \
+    --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration_seconds \
+    "$(($(date +%s) - _cw_keep_started_epoch))" \
+    --argjson timeout_seconds "$_cw_keep_timeout" \
     '{node: $node, rc: $rc, before_sha256: $before,
       after_sha256: $after, issued_recorded_at_before: $recorded_before,
       issued_recorded_at_after: $recorded_after,
       ssl_update_time_before: $ssl_update_before,
       ssl_update_time_after: $ssl_update_after,
+      started_at: $started_at, finished_at: $finished_at,
+      duration_seconds: $duration_seconds,
+      timeout_seconds: $timeout_seconds,
       acme: false, ssl_write: false}' \
     > "$_cw_keep_dir/result.json"
   cw_cluster_record_etcd || true

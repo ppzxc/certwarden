@@ -6,6 +6,7 @@ setup() {
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
   COVERAGE=$CERTWARDEN_ROOT/tests/e2e/coverage.sh
+  BATS_COVERAGE=$CERTWARDEN_ROOT/tests/e2e/bats-coverage.json
   EVIDENCE=$BATS_TEST_TMPDIR/evidence
   CLUSTER_RUN=$EVIDENCE/cluster-test
   SINGLE_RUN=$EVIDENCE/single-test
@@ -72,6 +73,7 @@ write_scenario_result() {
     and (.scenarios[] | select(.name == "contention")
       | .result == "passed" and .tier == "pr"
         and .duration_seconds == 12 and .timeout_seconds == 180
+        and (.bats | index("tests/e2e_cluster_scenarios.bats"))
         and .layer == "single-host-cluster-simulation")
     and (.scenarios[] | select(.name == "apisix-failure")
       | .result == "passed" and .tier == "nightly"
@@ -84,7 +86,8 @@ write_scenario_result() {
       | .result == "unverified")
     and (.scenarios[] | select(.name == "issuance")
       | .result == "passed" and .layer == "single-node"
-        and .duration_seconds == 12 and .timeout_seconds == 180)
+        and .duration_seconds == 12 and .timeout_seconds == 180
+        and (.bats | index("tests/e2e_harness.bats")))
     and (.scenarios[] | select(.name == "renewal")
       | .result == "unverified" and .layer == "single-node")
   ' "$OUT/coverage.json"
@@ -94,6 +97,74 @@ write_scenario_result() {
   grep -q 'unverified' "$OUT/coverage.md"
   grep -q '^| contention | passed |' "$OUT/coverage.md"
   ! grep -Eq 'Real 3-host[^|]*\|[^|]*passed' "$OUT/coverage.md"
+}
+
+@test "coverage fills missing scenario timing from feature evidence" {
+  write_feature "$CLUSTER_RUN" keep success
+  mkdir -p "$CLUSTER_RUN/scenarios/keep"
+  jq -n '{name: "keep", rc: 0}' \
+    > "$CLUSTER_RUN/scenarios/keep/result.json"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .scenarios[]
+    | select(.name == "keep" and .layer == "single-host-cluster-simulation")
+    | .result == "passed"
+      and .duration_seconds == 12
+      and .timeout_seconds == 180
+      and .evidence == "scenarios/keep/result.json"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage uses per-scenario Bats ownership instead of the suite result" {
+  jq -n '{schema: 1, scenarios: {
+    contention: ["tests/e2e_cluster_scenarios.bats"]
+  }}' > "$BATS_TEST_TMPDIR/bats-map.json"
+  write_feature "$CLUSTER_RUN" contention success
+  write_feature "$CLUSTER_RUN" keep success
+  printf 'success\n' > "$BATS_TEST_TMPDIR/bats-result"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --bats-coverage "$BATS_TEST_TMPDIR/bats-map.json" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    (.scenarios[] | select(.name == "contention")
+      | .bats == ["tests/e2e_cluster_scenarios.bats"])
+    and (.scenarios[] | select(.name == "keep"
+      and .layer == "single-host-cluster-simulation")
+      | .bats == [])
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+  grep -q '^| contention | passed |' "$OUT/coverage.md"
+  grep -q '^| keep | unverified |' "$OUT/coverage.md"
+}
+
+@test "Bats coverage map names existing tests for every registered scenario" {
+  run jq -e '.schema == 1 and (.scenarios | length) == 26' \
+    "$BATS_COVERAGE"
+  [ "$status" -eq 0 ]
+  for file in $(jq -r '.scenarios[][]' "$BATS_COVERAGE"); do
+    [ -f "$CERTWARDEN_ROOT/$file" ] || return 1
+  done
+
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+  run jq -e 'all(.scenarios[]; (.bats | length) > 0)' \
+    "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
 }
 
 @test "coverage reports an executed failure as failed, never passed" {
