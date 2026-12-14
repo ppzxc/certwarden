@@ -256,3 +256,10 @@ cw_lock_hold() {
   fi
   return 0
 }
+
+cw_lock_fencing_token() {
+  if [ -z "${_cw_etcd_marker:-}" ]; then
+    return 2
+  fi
+  printf '%s\n' "$_cw_etcd_marker"
+}

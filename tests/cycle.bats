@@ -1,0 +1,305 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  unset ETCD_LOCK_KEY
+  unset ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK ACME_DNS_SLEEP CA_BUNDLE
+  unset ACCOUNT_EMAIL
+  CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
+  export CERTWARDEN_ROOT
+  # shellcheck disable=SC1091
+  . "$CERTWARDEN_ROOT/tests/lock_etcd.sh"
+  cw_test_etcd_start 23794 23894
+  # shellcheck disable=SC1091
+  . "$CERTWARDEN_ROOT/tests/deploy_admin.sh"
+  cw_test_admin_start
+  DOMAINS=example.com
+  RENEW_THRESHOLD_DAYS=30
+  APISIX_SNIS=
+  export DOMAINS RENEW_THRESHOLD_DAYS APISIX_SNIS
+
+  CW_CYCLE_TMP=$BATS_TEST_TMPDIR/cycle
+  CW_ACME_SENTINEL=$CW_CYCLE_TMP/acme-called
+  export CW_ACME_SENTINEL
+  mkdir -p "$CW_CYCLE_TMP/bin"
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' called > "$CW_ACME_SENTINEL"
+exit 99
+EOF
+  chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
+  PATH="$CW_CYCLE_TMP/bin:$PATH"
+  export PATH
+}
+
+teardown() {
+  cw_test_admin_stop
+  cw_test_etcd_stop
+}
+
+cw_test_lock_is_clear() {
+  _cw_test_lock_json=$(_cw_test_get_json /locks/certwarden)
+  case $_cw_test_lock_json in
+    *'"value"'*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+cw_test_fake_acme_success() {
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' called > "$CW_ACME_SENTINEL"
+key=
+fullchain=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --key-file)
+      key=$2
+      shift 2
+      ;;
+    --fullchain-file)
+      fullchain=$2
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+[ -n "$key" ] && [ -n "$fullchain" ] || exit 2
+printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key"
+printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain"
+exit 0
+EOF
+  chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
+}
+
+cw_test_fake_acme_steal_lock() {
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' called > "$CW_ACME_SENTINEL"
+key=
+fullchain=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --key-file)
+      key=$2
+      shift 2
+      ;;
+    --fullchain-file)
+      fullchain=$2
+      shift 2
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+[ -n "$key" ] && [ -n "$fullchain" ] || exit 2
+printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key"
+printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain"
+etcdctl --endpoints="$ETCD_ENDPOINTS" \
+  --dial-timeout=1s --command-timeout=4s \
+  put /locks/certwarden other-cycle > /dev/null
+exit 0
+EOF
+  chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
+}
+
+@test "run-cycle: keep needs no ACME settings and calls no ACME" {
+  cw_test_admin_respond_serving_cert
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: issue fails before ACME when the account email is missing" {
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  ACME_SERVER=https://pebble:14000/dir
+  export ACME_SERVER
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: issue fails before ACME when the server is missing" {
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  ACME_ACCOUNT_EMAIL=certwarden@example.test
+  export ACME_ACCOUNT_EMAIL
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: issue writes the issued copy and then the SSL resource" {
+  cw_test_fake_acme_success
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+  ACME_ACCOUNT_EMAIL=certwarden@example.test
+  ACME_SERVER=https://pebble:14000/dir
+  ACME_DNS_HOOK=dns_challtestsrv
+  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 0 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  cw_test_lock_is_clear
+
+  issued=$(cw_test_issued_json 1)
+  printf '%s' "$issued" | jq -e '
+    (.key | length) > 0
+    and (.fullchain | length) > 0
+    and (.recorded_at | type) == "number"
+  ' > /dev/null
+  put=$(cw_test_admin_put_requests)
+  printf '%s' "$put" | jq -e '.body | fromjson | .snis == ["example.com"]' > /dev/null
+}
+
+@test "run-cycle: renew writes the issued copy and then the SSL resource" {
+  cw_test_fake_acme_success
+  cw_test_admin_respond_serving_cert
+  cw_test_admin_respond_put 200 '{"value":{}}'
+  RENEW_THRESHOLD_DAYS=99999
+  ACME_ACCOUNT_EMAIL=certwarden@example.test
+  ACME_SERVER=https://pebble:14000/dir
+  ACME_DNS_HOOK=dns_challtestsrv
+  export RENEW_THRESHOLD_DAYS ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 0 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  cw_test_lock_is_clear
+
+  issued=$(cw_test_issued_json 1)
+  printf '%s' "$issued" | jq -e '(.fullchain | length) > 0' > /dev/null
+  put=$(cw_test_admin_put_requests)
+  printf '%s' "$put" | jq -e '.body | fromjson | .cert | length > 0' > /dev/null
+}
+
+@test "run-cycle: losing the lock during ACME writes neither store" {
+  cw_test_fake_acme_steal_lock
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+  ACME_ACCOUNT_EMAIL=certwarden@example.test
+  ACME_SERVER=https://pebble:14000/dir
+  ACME_DNS_HOOK=dns_challtestsrv
+  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+}
+
+@test "run-cycle: acme.sh failure cleans temporary files and releases the lock" {
+  mkdir -p "$CW_CYCLE_TMP/tmp"
+  TMPDIR=$CW_CYCLE_TMP/tmp
+  export TMPDIR
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  ACME_ACCOUNT_EMAIL=certwarden@example.test
+  ACME_SERVER=https://pebble:14000/dir
+  ACME_DNS_HOOK=dns_challtestsrv
+  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: SIGTERM exits 143 and releases the lock" {
+  if ! command -v setsid > /dev/null 2>&1; then
+    skip "setsid is not available"
+  fi
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' called > "$CW_ACME_SENTINEL"
+sleep 30
+exit 0
+EOF
+  chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  ACME_ACCOUNT_EMAIL=certwarden@example.test
+  ACME_SERVER=https://pebble:14000/dir
+  ACME_DNS_HOOK=dns_challtestsrv
+  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+
+  setsid sh "$CERTWARDEN_ROOT/bin/certwarden" run-cycle \
+    > "$CW_CYCLE_TMP/signal.log" 2>&1 &
+  pid=$!
+  i=0
+  while [ ! -e "$CW_ACME_SENTINEL" ]; do
+    i=$((i + 1))
+    if [ "$i" -gt 100 ]; then
+      kill "$pid" 2> /dev/null || true
+      wait "$pid" 2> /dev/null || true
+      return 1
+    fi
+    sleep 0.05
+  done
+
+  pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
+  if [ "$pgid" != "$pid" ]; then
+    kill "$pid" 2> /dev/null || true
+    wait "$pid" 2> /dev/null || true
+    skip "setsid did not create a process group"
+  fi
+  kill -TERM -- "-$pid"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 143 ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: keep exits 2 when lock release fails" {
+  cw_test_admin_respond_serving_cert
+  REAL_ETCDCTL=$(command -v etcdctl)
+  export REAL_ETCDCTL
+  mkdir -p "$CW_CYCLE_TMP/fail-release-bin"
+  cat > "$CW_CYCLE_TMP/fail-release-bin/etcdctl" << 'EOF'
+#!/bin/sh
+case " $* " in
+  *" lease revoke "*) exit 1 ;;
+esac
+exec "$REAL_ETCDCTL" "$@"
+EOF
+  chmod +x "$CW_CYCLE_TMP/fail-release-bin/etcdctl"
+  PATH="$CW_CYCLE_TMP/fail-release-bin:$PATH"
+  export PATH
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: deploy-only needs no ACME settings and calls no ACME" {
+  key=$'-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n'
+  fullchain=$'-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n'
+  cw_test_seed_issued 1 "$key" "$fullchain" 100
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  cw_test_lock_is_clear
+
+  put=$(cw_test_admin_put_requests)
+  printf '%s' "$put" | jq -e --arg key "$key" --arg cert "$fullchain" \
+    '.body | fromjson | .key == $key and .cert == $cert and .snis == ["example.com"]' \
+    > /dev/null
+}

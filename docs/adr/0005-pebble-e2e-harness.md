@@ -62,5 +62,5 @@ Chosen option: "Pebble과 challtestsrv를 쓰는 Docker 하네스", because Pebb
 
 ## More Information
 
-* 만료 판단은 [0002](0002-apisix-expiry-authority.md)이다.
+* 만료 판단은 [0006](0006-serving-certificate-expiry.md)이다.
 * bats는 이 결정의 Confirmation대로 ACME를 호출하지 않는다.

@@ -11,6 +11,9 @@
 *.key
 *.crt
 *.csr
+# Public test certificates, not private keys.
+!tests/fixtures/expiry-cert.pem
+!tests/e2e/pebble.minica.pem
 
 # etcd release downloads. The upstream SHA256SUMS file stays tracked.
 third_party/etcd/**/etcd

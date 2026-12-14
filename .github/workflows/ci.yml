@@ -67,6 +67,9 @@ jobs:
       - name: SSL expiry and deployment
         run: .cache/bats-core/bin/bats tests/deploy_expiry.bats
 
+      - name: Cycle assembly
+        run: .cache/bats-core/bin/bats tests/cycle.bats
+
   image:
     name: image
     runs-on: ubuntu-24.04
@@ -80,3 +83,17 @@ jobs:
 
       - name: Image pin
         run: sh tests/image_pin.sh
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Pebble Cycle issuance and renewal
+        run: sh tests/e2e/run.sh

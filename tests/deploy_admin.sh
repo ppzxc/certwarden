@@ -48,6 +48,15 @@ cw_test_admin_respond_put() {
   printf '%s' "${3:-0}" > "$CW_ADMIN_STATE/delay_put"
 }
 
+cw_test_serving_cert_json() {
+  jq -cn --rawfile cert "$CERTWARDEN_ROOT/tests/fixtures/expiry-cert.pem" \
+    '{value: {cert: $cert}}'
+}
+
+cw_test_admin_respond_serving_cert() {
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json)"
+}
+
 cw_test_admin_set_put_hook() {
   printf '%s' "$1" > "$CW_ADMIN_STATE/put_hook"
 }

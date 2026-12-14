@@ -27,15 +27,15 @@ teardown() {
   cw_test_etcd_stop
 }
 
-@test "expiry: a valid SSL resource prints only value.validity_end" {
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760000000}}'
+@test "expiry: a valid SSL resource prints the serving Certificate notAfter epoch" {
+  cw_test_admin_respond_serving_cert
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 0 ]
-  [ "$output" = "1760000000" ]
+  [ "$output" = "1924991999" ]
 }
 
 @test "expiry: invalid Admin timeout is result 2 with no timestamp" {
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760000000}}'
+  cw_test_admin_respond_serving_cert
   for timeout in 0 -1 abc 1.5 00; do
     APISIX_ADMIN_TIMEOUT_SECONDS=$timeout
     export APISIX_ADMIN_TIMEOUT_SECONDS
@@ -46,26 +46,26 @@ teardown() {
 }
 
 @test "reconcile: remaining life equal to the threshold is renew" {
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592000}}'
+  _cw_now_epoch() { printf '%s\n' 1922399999; }
+  cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
 }
 
 @test "reconcile: remaining life above the threshold is keep" {
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001}}'
+  _cw_now_epoch() { printf '%s\n' 1922399998; }
+  cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "keep" ]
 }
 
 @test "reconcile: empty threshold uses thirty days" {
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
+  _cw_now_epoch() { printf '%s\n' 1922399999; }
   RENEW_THRESHOLD_DAYS=
   export RENEW_THRESHOLD_DAYS
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592000}}'
+  cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
@@ -82,29 +82,29 @@ teardown() {
   [ ! -s "$CW_ADMIN_STATE/requests.jsonl" ]
 }
 
-@test "reconcile: zero threshold renews only at or after validity_end" {
+@test "reconcile: zero threshold renews only at or after certificate expiry" {
   RENEW_THRESHOLD_DAYS=0
   export RENEW_THRESHOLD_DAYS
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
 
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760000000}}'
+  _cw_now_epoch() { printf '%s\n' 1924991999; }
+  cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
 
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760000001}}'
+  _cw_now_epoch() { printf '%s\n' 1924991998; }
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "keep" ]
 }
 
 @test "reconcile: keep path is safe when the caller enables set -e" {
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001}}'
+  cw_test_admin_respond_serving_cert
   run sh -c '
     set -eu
     . "$CERTWARDEN_ROOT/lib/common.sh"
     . "$CERTWARDEN_ROOT/plugins/deploy/apisix.sh"
-    _cw_now_epoch() { printf "%s\n" 1760000000; }
+    _cw_now_epoch() { printf "%s\n" 1922399998; }
     cw_deploy_reconcile
   '
   [ "$status" -eq 0 ]
@@ -132,8 +132,8 @@ teardown() {
   [ -z "$output" ]
 }
 
-@test "reconcile: non-integer validity_end is result 2 with no stdout" {
-  cw_test_admin_respond 200 '{"value":{"validity_end":"soon"}}'
+@test "reconcile: malformed serving Certificate is result 2 with no stdout" {
+  cw_test_admin_respond 200 '{"value":{"cert":"not a certificate"}}'
   run cw_deploy_reconcile
   [ "$status" -eq 2 ]
   [ -z "$output" ]
@@ -149,7 +149,7 @@ teardown() {
 @test "reconcile: Admin timeout is result 2 with no stdout" {
   APISIX_ADMIN_TIMEOUT_SECONDS=1
   export APISIX_ADMIN_TIMEOUT_SECONDS
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001}}' 2
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json)" 2
   run cw_deploy_reconcile
   [ "$status" -eq 2 ]
   [ -z "$output" ]
@@ -174,11 +174,11 @@ teardown() {
     '.body | fromjson | .key == $key and .cert == $cert and .snis == ["example.com"]' > /dev/null
 }
 
-@test "reconcile: a newer issued copy deploys before validity_end is judged" {
+@test "reconcile: a newer issued copy deploys before certificate expiry is judged" {
   key=$'-----BEGIN PRIVATE KEY-----\nnew-key\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\nnew-cert\n-----END CERTIFICATE-----\n'
   cw_test_seed_issued 1 "$key" "$fullchain" 101
-  cw_test_admin_respond 200 '{"value":{"validity_end":"bad","update_time":100}}'
+  cw_test_admin_respond 200 '{"value":{"cert":"bad","update_time":100}}'
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_reconcile
@@ -194,8 +194,8 @@ teardown() {
   key=$'-----BEGIN PRIVATE KEY-----\nold-key\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\nold-cert\n-----END CERTIFICATE-----\n'
   cw_test_seed_issued 1 "$key" "$fullchain" 99
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001,"update_time":100}}'
+  _cw_now_epoch() { printf '%s\n' 1922399998; }
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_reconcile
@@ -208,8 +208,8 @@ teardown() {
   key=$'-----BEGIN PRIVATE KEY-----\nold-key\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\nold-cert\n-----END CERTIFICATE-----\n'
   cw_test_seed_issued 1 "$key" "$fullchain" 100
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001,"update_time":100}}'
+  _cw_now_epoch() { printf '%s\n' 1922399998; }
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_reconcile
@@ -218,12 +218,12 @@ teardown() {
   [ -z "$(cw_test_admin_put_requests)" ]
 }
 
-@test "reconcile: an older issued copy returns to validity_end renewal" {
+@test "reconcile: an older issued copy returns to certificate expiry renewal" {
   key=$'-----BEGIN PRIVATE KEY-----\nold-key\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\nold-cert\n-----END CERTIFICATE-----\n'
   cw_test_seed_issued 1 "$key" "$fullchain" 99
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592000,"update_time":100}}'
+  _cw_now_epoch() { printf '%s\n' 1922399999; }
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
 
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
@@ -234,7 +234,7 @@ teardown() {
   key=$'-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n'
   cw_test_seed_issued 1 "$key" "$fullchain" 100
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001}}'
+  cw_test_admin_respond_serving_cert
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_reconcile
@@ -246,7 +246,7 @@ teardown() {
 @test "reconcile: a malformed issued copy is result 2 with no PUT" {
   etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /certwarden/issued/1 '{"key":"bad"}' > /dev/null
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001,"update_time":100}}'
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_reconcile
@@ -462,7 +462,7 @@ teardown() {
   [ -z "$output" ]
 }
 
-@test "expiry: 5xx, malformed JSON, and non-integer validity_end are result 2" {
+@test "expiry: 5xx, malformed JSON, and malformed Certificate are result 2" {
   cw_test_admin_respond 500 '{"error":"unavailable"}'
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 2 ]
@@ -473,7 +473,7 @@ teardown() {
   [ "$status" -eq 2 ]
   [ -z "$output" ]
 
-  cw_test_admin_respond 200 '{"value":{"validity_end":"soon"}}'
+  cw_test_admin_respond 200 '{"value":{"cert":"not a certificate"}}'
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 2 ]
   [ -z "$output" ]
@@ -536,7 +536,7 @@ teardown() {
 
 @test "expiry: Admin object URL validation applies to direct reads" {
   base="http://127.0.0.1:$(cat "$CW_ADMIN_STATE/port")/apisix/admin/ssls/1"
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760000000}}'
+  cw_test_admin_respond_serving_cert
 
   for url in "$base/" "$base?query=1" "$base#fragment" \
     "${base%/1}/" "${base%/1}/bad/id"; do
@@ -568,7 +568,7 @@ teardown() {
 }
 
 @test "expiry: direct read rejects a redirect status" {
-  cw_test_admin_respond 302 '{"value":{"validity_end":1760000000}}'
+  cw_test_admin_respond 302 "$(cw_test_serving_cert_json)"
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 2 ]
   [ -z "$output" ]
@@ -577,13 +577,13 @@ teardown() {
 @test "expiry: direct read times out with no timestamp" {
   APISIX_ADMIN_TIMEOUT_SECONDS=1
   export APISIX_ADMIN_TIMEOUT_SECONDS
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760000000}}' 2
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json)" 2
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 2 ]
   [ -z "$output" ]
 }
 
-@test "expiry: missing validity_end is result 2" {
+@test "expiry: missing serving Certificate is result 2" {
   cw_test_admin_respond 200 '{"value":{}}'
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 2 ]
@@ -594,7 +594,7 @@ teardown() {
   key=$'-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n'
   fullchain=$'-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n'
   cw_test_seed_issued 1 "$key" "$fullchain" 200
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001,"update_time":100}}'
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
   RENEW_THRESHOLD_DAYS=abc
   export RENEW_THRESHOLD_DAYS
@@ -607,8 +607,8 @@ teardown() {
 
 @test "reconcile: unset threshold defaults to thirty days" {
   unset RENEW_THRESHOLD_DAYS
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592000}}'
+  _cw_now_epoch() { printf '%s\n' 1922399999; }
+  cw_test_admin_respond_serving_cert
 
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
@@ -618,8 +618,8 @@ teardown() {
 @test "reconcile: local certificate state does not affect the decision" {
   LE_CONFIG_HOME=/dev/null
   export LE_CONFIG_HOME
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001}}'
+  _cw_now_epoch() { printf '%s\n' 1922399998; }
+  cw_test_admin_respond_serving_cert
 
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
@@ -629,7 +629,7 @@ teardown() {
 @test "reconcile: syntactically invalid issued JSON is result 2" {
   etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /certwarden/issued/1 'not-json' > /dev/null
-  cw_test_admin_respond 200 '{"value":{"validity_end":1762592001,"update_time":100}}'
+  cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_reconcile
@@ -646,7 +646,8 @@ teardown() {
 
   for update_time in '"100"' '100.5' 'null'; do
     cw_test_admin_respond 200 \
-      "{\"value\":{\"validity_end\":1762592001,\"update_time\":$update_time}}"
+      "$(cw_test_serving_cert_json | jq -c --argjson update_time "$update_time" \
+        '.value.update_time = $update_time')"
     run cw_deploy_reconcile
     [ "$status" -eq 2 ]
     [ -z "$output" ]
@@ -655,26 +656,93 @@ teardown() {
 }
 
 @test "reconcile: decimal thresholds with leading zeros are not octal" {
-  _cw_now_epoch() { printf '%s\n' 1760000000; }
-
   RENEW_THRESHOLD_DAYS=010
   export RENEW_THRESHOLD_DAYS
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760864000}}'
+  _cw_now_epoch() { printf '%s\n' 1924127999; }
+  cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
 
   RENEW_THRESHOLD_DAYS=008
   export RENEW_THRESHOLD_DAYS
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760691200}}'
+  _cw_now_epoch() { printf '%s\n' 1924300799; }
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
 
   RENEW_THRESHOLD_DAYS=009
   export RENEW_THRESHOLD_DAYS
-  cw_test_admin_respond 200 '{"value":{"validity_end":1760777600}}'
+  _cw_now_epoch() { printf '%s\n' 1924214399; }
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
+}
+
+@test "apply: write guard failure makes no Admin request" {
+  key_file=$BATS_TEST_TMPDIR/key.pem
+  fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
+  printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
+  printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
+  cw_deploy_before_write() { return 2; }
+
+  run cw_deploy_apply "$key_file" "$fullchain_file"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ -z "$(cw_test_admin_requests)" ]
+}
+
+@test "publish: write guard failure leaves issued copy but makes no Admin request" {
+  key_file=$BATS_TEST_TMPDIR/key.pem
+  fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
+  printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
+  printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
+  cw_deploy_before_write() { return 2; }
+
+  run cw_deploy_publish "$key_file" "$fullchain_file"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ -n "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+}
+
+@test "publish: matching fencing token writes issued copy and SSL resource" {
+  key=$'-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n'
+  fullchain=$'-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n'
+  key_file=$BATS_TEST_TMPDIR/key.pem
+  fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
+  printf '%s' "$key" > "$key_file"
+  printf '%s' "$fullchain" > "$fullchain_file"
+  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+    put /locks/certwarden test-marker > /dev/null
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  run cw_deploy_publish \
+    "$key_file" "$fullchain_file" /locks/certwarden test-marker
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+
+  issued=$(cw_test_issued_json 1)
+  printf '%s' "$issued" | jq -e --arg key "$key" --arg cert "$fullchain" \
+    '.key == $key and .fullchain == $cert' > /dev/null
+  put=$(cw_test_admin_put_requests)
+  printf '%s' "$put" | jq -e --arg key "$key" --arg cert "$fullchain" \
+    '.body | fromjson | .key == $key and .cert == $cert' > /dev/null
+}
+
+@test "publish: stale fencing token writes neither issued copy nor Admin request" {
+  key_file=$BATS_TEST_TMPDIR/key.pem
+  fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
+  printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
+  printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
+  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+    put /locks/certwarden other-marker > /dev/null
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  run cw_deploy_publish \
+    "$key_file" "$fullchain_file" /locks/certwarden test-marker
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ -z "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_admin_requests)" ]
 }

@@ -36,6 +36,10 @@ done
 command -v _cw_log > /dev/null || fail "_cw_log is not defined"
 command -v _cw_lock_acquire > /dev/null || fail "_cw_lock_acquire is not defined"
 command -v _cw_acme_issue > /dev/null || fail "_cw_acme_issue is not defined"
+command -v _cw_acme_cleanup > /dev/null || fail "_cw_acme_cleanup is not defined"
+command -v _cw_lock_fencing_token > /dev/null || fail "_cw_lock_fencing_token is not defined"
+command -v cw_lock_fencing_token > /dev/null || fail "cw_lock_fencing_token is not defined"
+command -v cw_deploy_before_write > /dev/null || fail "cw_deploy_before_write is not defined"
 command -v cw_lock_acquire > /dev/null || fail "cw_lock_acquire is not defined"
 command -v cw_lock_release > /dev/null || fail "cw_lock_release is not defined"
 command -v cw_lock_hold > /dev/null || fail "cw_lock_hold is not defined"
@@ -47,6 +51,15 @@ command -v cw_deploy_apply > /dev/null || fail "cw_deploy_apply is not defined"
 bin/certwarden > /tmp/certwarden-usage.out 2> /tmp/certwarden-usage.err && fail "certwarden without args should fail" || status=$?
 [ "$status" -eq 1 ] || fail "certwarden without args exited $status"
 grep -q 'run-cycle' /tmp/certwarden-usage.err || fail "usage does not name run-cycle"
+
+linkdir=$(mktemp -d)
+ln -s "$root/bin/certwarden" "$linkdir/certwarden"
+status=0
+"$linkdir/certwarden" > /tmp/certwarden-link.out 2> /tmp/certwarden-link.err || status=$?
+rm -rf "$linkdir"
+[ "$status" -eq 1 ] || fail "symlinked certwarden without args exited $status"
+grep -q 'usage: certwarden run-cycle' /tmp/certwarden-link.err ||
+  fail "symlinked certwarden did not resolve CERTWARDEN_ROOT"
 
 # Unset endpoints must fail before any etcdctl exec. A dial would miss this bound.
 stubdir=$(mktemp -d)

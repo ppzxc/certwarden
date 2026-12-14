@@ -16,6 +16,11 @@ _cw_deploy_admin_timeout_value() {
   printf '%s\n' "$_cw_deploy_timeout"
 }
 
+# Override in the caller when writes must be fenced by a live lock.
+cw_deploy_before_write() {
+  return 0
+}
+
 _cw_deploy_admin_get() {
   if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
     return 2
@@ -47,18 +52,40 @@ _cw_deploy_admin_get() {
   rm -f "$_cw_deploy_admin_body"
 }
 
-_cw_deploy_validity_end_from_json() {
-  _cw_deploy_validity_end=$(printf '%s' "$1" | jq -er '
+_cw_deploy_expiry_from_json() {
+  _cw_deploy_expiry_cert_file=$(mktemp) || return 2
+  if ! printf '%s' "$1" | jq -erj '
     if type == "object"
       and (.value | type) == "object"
-      and (.value.validity_end | type) == "number"
-    then .value.validity_end | tostring
-    else error("validity_end is unavailable")
+      and (.value.cert | type) == "string"
+      and (.value.cert | length) > 0
+    then .value.cert
+    else error("serving Certificate is unavailable")
     end
-  ' 2> /dev/null) || return 2
-  _cw_deploy_validity_end=$(_cw_deploy_decimal_normalize \
-    "$_cw_deploy_validity_end") || return 2
-  printf '%s\n' "$_cw_deploy_validity_end"
+  ' > "$_cw_deploy_expiry_cert_file" 2> /dev/null; then
+    rm -f "$_cw_deploy_expiry_cert_file"
+    return 2
+  fi
+  _cw_deploy_expiry_end=$(openssl x509 \
+    -in "$_cw_deploy_expiry_cert_file" \
+    -noout \
+    -dateopt iso_8601 \
+    -enddate 2> /dev/null) || {
+      rm -f "$_cw_deploy_expiry_cert_file"
+      return 2
+    }
+  rm -f "$_cw_deploy_expiry_cert_file"
+  case $_cw_deploy_expiry_end in
+    notAfter=*) ;;
+    *) return 2 ;;
+  esac
+  _cw_deploy_expiry_epoch=$(printf '%s' "${_cw_deploy_expiry_end#notAfter=}" |
+    jq -Rr 'sub(" "; "T") | fromdateiso8601 | tostring' 2> /dev/null) ||
+    return 2
+  [ -n "$_cw_deploy_expiry_epoch" ] || return 2
+  _cw_deploy_expiry_epoch=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_expiry_epoch") || return 2
+  printf '%s\n' "$_cw_deploy_expiry_epoch"
 }
 
 _cw_now_epoch() {
@@ -113,6 +140,67 @@ _cw_deploy_etcd_put() {
     put "$1" > /dev/null 2>&1
 }
 
+_cw_deploy_etcd_quote() {
+  printf '%s' "$1" | jq -Rsa .
+}
+
+_cw_deploy_etcd_txn() {
+  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+    return 2
+  fi
+  printf '%s' "$1" | timeout 5s env \
+    -u ETCDCTL_USER \
+    -u ETCDCTL_PASSWORD \
+    -u ETCDCTL_CERT \
+    -u ETCDCTL_KEY \
+    -u ETCDCTL_AUTH_JWT_TOKEN \
+    etcdctl \
+    --endpoints="$ETCD_ENDPOINTS" \
+    --dial-timeout=1s \
+    --command-timeout=4s \
+    txn --write-out=json 2> /dev/null
+}
+
+_cw_deploy_etcd_put_issued() {
+  _cw_deploy_issued_put_key=$1
+  _cw_deploy_issued_put_json=$2
+  _cw_deploy_fencing_key=${3:-}
+  _cw_deploy_fencing_token=${4:-}
+
+  if [ -z "$_cw_deploy_fencing_key" ] && [ -z "$_cw_deploy_fencing_token" ]; then
+    _cw_deploy_etcd_put \
+      "$_cw_deploy_issued_put_key" \
+      "$_cw_deploy_issued_put_json"
+    return $?
+  fi
+  if [ -z "$_cw_deploy_fencing_key" ] || [ -z "$_cw_deploy_fencing_token" ]; then
+    return 2
+  fi
+
+  _cw_deploy_fencing_key_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_fencing_key") || return 2
+  _cw_deploy_fencing_token_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_fencing_token") || return 2
+  _cw_deploy_issued_put_key_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_issued_put_key") || return 2
+  _cw_deploy_issued_put_json_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_issued_put_json") || return 2
+  _cw_deploy_issued_txn=$(printf \
+    'value(%s) = %s\n\nput %s %s\n\n\nX' \
+    "$_cw_deploy_fencing_key_q" \
+    "$_cw_deploy_fencing_token_q" \
+    "$_cw_deploy_issued_put_key_q" \
+    "$_cw_deploy_issued_put_json_q") || return 2
+  _cw_deploy_issued_txn=${_cw_deploy_issued_txn%X}
+  _cw_deploy_issued_txn_out=$(_cw_deploy_etcd_txn \
+    "$_cw_deploy_issued_txn") || return 2
+  if printf '%s' "$_cw_deploy_issued_txn_out" |
+    jq -e '.succeeded == true' > /dev/null 2>&1; then
+    return 0
+  fi
+  return 2
+}
+
 _cw_deploy_issued_load() {
   _cw_deploy_issued_id=$(_cw_deploy_ssl_id) || return 2
   _cw_deploy_issued_etcd_json=$(_cw_deploy_etcd_get \
@@ -144,7 +232,7 @@ _cw_deploy_threshold_seconds() {
 }
 
 _cw_deploy_renew_due() {
-  _cw_deploy_due_end=$(_cw_deploy_validity_end_from_json "$1") || return 2
+  _cw_deploy_due_end=$(_cw_deploy_expiry_from_json "$1") || return 2
   _cw_deploy_due_now=$(_cw_now_epoch) || return 2
   _cw_deploy_due_now=$(_cw_deploy_decimal_normalize \
     "$_cw_deploy_due_now") || return 2
@@ -155,7 +243,7 @@ _cw_deploy_renew_due() {
 cw_deploy_get_expiry_epoch() {
   _cw_deploy_ssl_id > /dev/null || return 2
   _cw_deploy_expiry_body=$(_cw_deploy_admin_get) || return $?
-  _cw_deploy_validity_end_from_json "$_cw_deploy_expiry_body"
+  _cw_deploy_expiry_from_json "$_cw_deploy_expiry_body"
 }
 
 cw_deploy_reconcile() {
@@ -314,62 +402,27 @@ _cw_deploy_issued_deploy() {
   return "$_cw_deploy_issued_apply_rc"
 }
 
-_cw_deploy_trim() {
-  printf '%s' "$1" | sed 's/^[ \t]*//; s/[ \t]*$//'
-}
-
-_cw_deploy_list_to_json() {
-  _cw_deploy_list=$1
-  case $_cw_deploy_list in
-    *'
-'*) return 2 ;;
-  esac
-  _cw_deploy_list_json=[]
-  _cw_deploy_list_rest=$_cw_deploy_list
-  while :; do
-    case $_cw_deploy_list_rest in
-      *,*)
-        _cw_deploy_list_item=${_cw_deploy_list_rest%%,*}
-        _cw_deploy_list_rest=${_cw_deploy_list_rest#*,}
-        _cw_deploy_list_more=1
-        ;;
-      *)
-        _cw_deploy_list_item=$_cw_deploy_list_rest
-        _cw_deploy_list_more=0
-        ;;
-    esac
-    _cw_deploy_list_item=$(_cw_deploy_trim "$_cw_deploy_list_item")
-    [ -n "$_cw_deploy_list_item" ] || return 2
-    _cw_deploy_list_json=$(printf '%s' "$_cw_deploy_list_json" | jq -c \
-      --arg item "$_cw_deploy_list_item" \
-      'if index($item) then .
-       else .+[$item] end' 2> /dev/null) || return 2
-    [ "$_cw_deploy_list_more" -eq 0 ] && break
-  done
-  printf '%s\n' "$_cw_deploy_list_json"
-}
-
 _cw_deploy_sni_json() {
   _cw_deploy_domains=${DOMAINS:-}
   case $_cw_deploy_domains in
     *'
 '*) return 2 ;;
   esac
-  _cw_deploy_domains_trimmed=$(_cw_deploy_trim "$_cw_deploy_domains")
+  _cw_deploy_domains_trimmed=$(_cw_list_trim "$_cw_deploy_domains")
   [ -n "$_cw_deploy_domains_trimmed" ] || return 2
-  _cw_deploy_domains_json=$(_cw_deploy_list_to_json "$_cw_deploy_domains") || return 2
+  _cw_deploy_domains_json=$(_cw_list_to_json "$_cw_deploy_domains") || return 2
 
   _cw_deploy_snis=${APISIX_SNIS:-}
   case $_cw_deploy_snis in
     *'
 '*) return 2 ;;
   esac
-  _cw_deploy_snis_trimmed=$(_cw_deploy_trim "$_cw_deploy_snis")
+  _cw_deploy_snis_trimmed=$(_cw_list_trim "$_cw_deploy_snis")
   if [ -z "$_cw_deploy_snis_trimmed" ]; then
     printf '%s\n' "$_cw_deploy_domains_json"
     return 0
   fi
-  _cw_deploy_list_to_json "$_cw_deploy_snis"
+  _cw_list_to_json "$_cw_deploy_snis"
 }
 
 _cw_deploy_admin_put_json() {
@@ -421,11 +474,19 @@ cw_deploy_apply() {
     --rawfile cert "$2" \
     --argjson snis "$_cw_deploy_apply_snis" \
     '{cert: $cert, key: $key, snis: $snis}' 2> /dev/null) || return 2
+  cw_deploy_before_write || return 2
   _cw_deploy_admin_put_json "$_cw_deploy_apply_body"
 }
 
 cw_deploy_publish() {
-  if [ "$#" -ne 2 ] || [ ! -s "$1" ] || [ ! -s "$2" ]; then
+  case $# in
+    2 | 4) ;;
+    *) return 2 ;;
+  esac
+  if [ ! -s "$1" ] || [ ! -s "$2" ]; then
+    return 2
+  fi
+  if [ "$#" -eq 4 ] && { [ -z "$3" ] || [ -z "$4" ]; }; then
     return 2
   fi
   if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
@@ -442,7 +503,10 @@ cw_deploy_publish() {
     --rawfile fullchain "$2" \
     --argjson recorded_at "$_cw_deploy_publish_now" \
     '{key: $key, fullchain: $fullchain, recorded_at: $recorded_at}' 2> /dev/null) || return 2
-  _cw_deploy_etcd_put "/certwarden/issued/$_cw_deploy_publish_id" \
-    "$_cw_deploy_publish_json" || return 2
+  _cw_deploy_etcd_put_issued \
+    "/certwarden/issued/$_cw_deploy_publish_id" \
+    "$_cw_deploy_publish_json" \
+    "${3:-}" \
+    "${4:-}" || return 2
   cw_deploy_apply "$1" "$2"
 }
