@@ -54,6 +54,7 @@ for script in \
   tests/skeleton.sh \
   tests/node_template.sh \
   tests/cluster_topology.sh \
+  tests/cluster_scenarios.sh \
   tests/etcd_checksum_gate.sh \
   tests/makefile.sh \
   tests/image_pin.sh \
@@ -84,6 +85,7 @@ chmod +x "$tmp/bin/git"
 test_sequence='skeleton.sh
 node_template.sh
 cluster_topology.sh
+cluster_scenarios.sh
 etcd_checksum_gate.sh
 makefile.sh
 bats tests/*.bats'
