@@ -2,10 +2,11 @@
 
 The canonical agent entry point is the
 [certwarden-verification skill](../../.agents/skills/certwarden-verification/SKILL.md).
-It calls the staged single-Node harness; it does not contain a second copy of
-the harness's execution logic. The harness contract lives in
-[`tests/e2e/README.md`](../../tests/e2e/README.md), and executable behavior stays
-in `tests/e2e/`.
+It calls the staged single-Node harness and the three-Node single-host cluster
+harness; it does not contain a second copy of their execution logic. The
+harness contracts live in [`tests/e2e/README.md`](../../tests/e2e/README.md)
+and [`tests/e2e/cluster/README.md`](../../tests/e2e/cluster/README.md), and
+executable behavior stays in `tests/e2e/`.
 
 ## Default commands
 
@@ -56,6 +57,57 @@ cat "$(cat .e2e-evidence/current)/security/private-key-scan.txt"
 | [Volume-preserving recreate](volume-preserving-recreate.md) | `recreate-preserve` | Forced container recreation changes container IDs but preserves volumes and all issuance state. |
 | [Volume-deleting reinitialization](volume-deleting-reinitialization.md) | `reinit-volumes` | Deleting volumes removes old state and the next Cycle is a fresh first issuance, not recovery. |
 
+## Cluster feature documents
+
+The cluster map covers first issuance/propagation, contention, renewal,
+deploy-only recovery, quorum, restart, and dependency failure. Every cluster
+feature document has the same four H2 sections as the single-Node documents:
+하위 기능, 사용자 진입점, 하네스 구동법, 함정.
+
+| Feature | Registered entrypoint | User-visible proof |
+| --- | --- | --- |
+| [Cluster first issuance](cluster-issuance.md) | `drive issuance` | One Node issues one Domain set Certificate; one issued copy and one SSL resource appear; all three APISIXes serve it. |
+| [Cluster contention](cluster-contention.md) | `drive contention` | Three Cycles start together, one leader writes, and the other Nodes keep/renew without duplicate writes. |
+| [Cluster renewal](cluster-renewal.md) | `drive all` / `drive renewal` | A third Node renews through DNS-01 and all APISIXes replace the old fingerprint. |
+| [Cluster deploy-only recovery](cluster-deploy-only-recovery.md) | `scenario cross-node-deploy-recovery` | A different Node deploys the shared issued copy without ACME after the writer is interrupted. |
+| [Cluster quorum](cluster-quorum.md) | `drive etcd-one-member-down`, `drive etcd-quorum-loss`, `drive etcd-rolling-restart` | Quorum 2 writes, quorum loss fails before writes, and rolling restarts converge. |
+| [Cluster restart matrix](cluster-restart.md) | `drive restart-matrix` | Process, recreate, simultaneous, ordered, and volume-deleting restart modes are distinguished. |
+| [Cluster dependency failure](cluster-dependency-failure.md) | `drive failure-recovery` | APISIX/CA/DNS failures preserve serving and state; recovery converges all three APISIXes. |
+| [Cluster Cycle interruption](cluster-cycle-interruption.md) | `scenario all` | SIGTERM/SIGKILL, lease cleanup, cross-Node deploy-only recovery, and post-write convergence are proven. |
+
+## Cluster default commands
+
+Run from the repository root in one shell. The export block is the isolated
+cluster live-acceptance port block; stop if any command fails.
+
+```sh
+git submodule update --init --recursive
+
+export CW_E2E_PEBBLE_PORT=35000
+export CW_E2E_PEBBLE_MGMT_PORT=36000
+export CW_E2E_CHALLTESTSRV_DNS_PORT=39053
+export CW_E2E_CHALLTESTSRV_HTTP_PORT=39055
+export CW_E2E_ETCD1_PORT=33379
+export CW_E2E_ETCD2_PORT=33380
+export CW_E2E_ETCD3_PORT=33381
+export CW_E2E_APISIX1_ADMIN_PORT=40180
+export CW_E2E_APISIX2_ADMIN_PORT=40181
+export CW_E2E_APISIX3_ADMIN_PORT=40182
+export CW_E2E_APISIX1_SSL_PORT=40343
+export CW_E2E_APISIX2_SSL_PORT=40344
+export CW_E2E_APISIX3_SSL_PORT=40345
+
+sh tests/e2e/cluster/run.sh up
+sh tests/e2e/cluster/run.sh doctor
+sh tests/e2e/cluster/run.sh drive all
+sh tests/e2e/cluster/run.sh collect
+sh tests/e2e/cluster/run.sh down
+```
+
+`drive all` runs the PR cluster core. The nightly/manual matrix is
+`make test-e2e-cluster-nightly`; the restart-only entry is
+`make test-e2e-cluster-restart`; coverage is `make test-e2e-coverage`.
+
 ## Coverage matrix
 
 The columns are distinct evidence tiers. A pass in one column is not a pass in
@@ -73,18 +125,32 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | Simultaneous full-stack restart | Not applicable | Not applicable | Live cluster `drive cluster-restart-simultaneous`; quorum, one fingerprint, clear lock | Not proven; blocked | Not proven; manual gate |
 | Dependency-ordered restart | Not applicable | Not applicable | Live cluster `drive cluster-restart-ordered`; etcd ready, APISIX, then Certwardens | Not proven; blocked | Not proven; manual gate |
 
-Cluster scenarios are owned and reported by the separate cluster harness, not
-by this single-Node skill. A single-Node pass never marks a cluster scenario as
-passed.
+## Cluster coverage matrix
 
-The single-Node skill proves only the Single Node column. It does **not** run or
-prove the single-host cluster simulation, real three-host deployment, or
-Cloudflare/Let's Encrypt staging. The cluster harness is explicitly a
-single-host Docker Compose simulation, not a real three-host proof. Real
-three-host verification remains blocked until a production cluster deployment
-definition exists; copying the one-Node host template to three hosts does not
-create a cluster. Cloudflare DNS, public DNS propagation, and Let's Encrypt
-staging remain a separate manual gate requiring those external prerequisites.
+| Cluster feature | Bats: ACME-free branch/contract tests | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / Let's Encrypt staging |
+| --- | --- | --- | --- | --- | --- |
+| First issuance and propagation | Cluster harness contracts only; no live ACME | Not applicable | Live `drive issuance`; one Certificate/issued copy/SSL resource and three serving endpoints | Not proven; blocked | Not proven; manual gate |
+| Contention and role handoff | Concurrent launch/role/redaction contracts; no live ACME | Not applicable | Live `drive contention`, `drive keep`, `drive renewal`; one leader, non-leaders exit 0 | Not proven; blocked | Not proven; manual gate |
+| Renewal | Renewal/expiry contracts; no live ACME | Single-Node renewal is separate | Live `drive all`; DNS-01 renewal and all three APISIX fingerprints change | Not proven; blocked | Not proven; manual gate |
+| Deploy-only recovery | Issued-copy/fencing/Admin proxy contracts; no live ACME | Single-Node recovery is separate | Live `scenario cross-node-deploy-recovery`; different Node deploys without ACME | Not proven; blocked | Not proven; manual gate |
+| Quorum and rolling restart | Quorum/Admin write/no-partial-write contracts; no live ACME | Not applicable | Live `drive etcd-one-member-down`, `drive etcd-quorum-loss`, `drive etcd-rolling-restart` | Not proven; blocked | Not proven; manual gate |
+| Restart matrix | Restart/recreate/reinit contracts; no live ACME | Single-Node restart modes are separate | Live `drive restart-matrix`; process/recreate/simultaneous/ordered/reinit | Not proven; blocked | Not proven; manual gate |
+| APISIX/CA/DNS dependency failure | Failure/redaction/dependency contracts; no live ACME | Not applicable | Live `drive failure-recovery`; serving/state preserved and recovery converges | Not proven; blocked | Not proven; manual gate |
+| Cycle interruption | Signal/lease/proxy contracts; no live ACME | Not applicable | Live `scenario all`; SIGTERM/SIGKILL, lease revocation, cross-Node recovery | Not proven; blocked | Not proven; manual gate |
+
+Cluster scenarios are owned and reported by the separate cluster harness, not
+by the single-Node skill. A single-Node pass never marks a cluster scenario as
+passed. The unified skill documents both harnesses; a pass in either column is
+not a pass in the other.
+
+The skill does **not** prove a real three-host deployment, host networking,
+host failure, Cloudflare, public DNS, or Let's Encrypt staging. The cluster
+harness is explicitly a single-host Docker Compose simulation, not a real
+three-host proof. Real three-host verification remains blocked until a
+production cluster deployment definition exists; copying the one-Node host
+template to three hosts does not create a cluster. Cloudflare DNS, public DNS
+propagation, and Let's Encrypt staging remain a separate manual gate requiring
+those external prerequisites.
 
 ## Evidence rules
 
@@ -100,6 +166,7 @@ staging remain a separate manual gate requiring those external prerequisites.
   result, and hashes of the retained evidence.
 - A successful `down/result.json` proves cleanup ran. The continued presence
   of the evidence directory and manifest proves cleanup preserved evidence.
+
 ## Nightly/manual coverage report
 
 The unified `.github/workflows/e2e-nightly.yml` runs Bats, single-Node E2E,
@@ -114,3 +181,23 @@ evidence. The report separates Bats, single Node, single-host cluster
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout.
+
+## Maintenance outcomes
+
+Every skill/feature-map maintenance run ends in exactly one of these states:
+
+- `clean`: the documented commands still match the harness, all registered
+  features were exercised live, evidence is retained, and no private-key
+  block was found.
+- `changed`: the skill or map was updated to match a real harness or product
+  behavior change. Rerun live acceptance after the edit and record the new
+  evidence paths.
+- `blocked`: a prerequisite is missing. Real three-host verification is
+  blocked until a production cluster deployment definition exists; Cloudflare
+  and Let's Encrypt staging are blocked until credentials, public DNS, and
+  staging access are available. Record the attempted path and the unmet
+  prerequisite; do not mark it verified.
+
+Product regressions found during acceptance are reported separately as
+product defects. Do not hide them by editing the feature map or skill. Do not
+create a client-specific copy of the skill.

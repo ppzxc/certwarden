@@ -1,17 +1,18 @@
 ---
 name: certwarden-verification
-description: Reproduce Certwarden single-Node verification with the repository's Pebble, challtestsrv, etcd, and APISIX harness. Use when asked to run or inspect first issuance, renewal, keep/no-op, deploy-only recovery, process restart, volume-preserving recreate, volume-deleting reinitialization, evidence collection, or private-key scans.
+description: Reproduce Certwarden single-Node and three-Node single-host cluster verification with the repository's Pebble, challtestsrv, etcd, and APISIX harnesses. Use when asked to run or inspect issuance, renewal, keep/no-op, deploy-only recovery, contention, quorum, restart, dependency failure, evidence collection, coverage reports, or private-key scans.
 ---
 
-# Certwarden single-Node verification
+# Certwarden verification
 
-Use this skill to verify the disposable single-Node Docker Compose environment.
-The harness owns all execution logic; call its stages rather than reproducing
-Cycle, failure-injection, restart, or assertion logic in a shell session.
+Use this skill to verify the disposable single-Node and three-Node single-host
+Docker Compose environments. The harnesses own all execution logic; call their
+stages rather than reproducing Cycle, failure-injection, restart, or assertion
+logic in a shell session.
 
-This skill proves only the single-Node column in
-`docs/verification/README.md`. It does not prove the single-host cluster
-simulation, a real three-host deployment, Cloudflare, public DNS, or Let's
+This skill proves the single-Node column and the single-host cluster simulation
+column in `docs/verification/README.md`. It does not prove a real three-host
+deployment, host networking, host failure, Cloudflare, public DNS, or Let's
 Encrypt staging.
 
 ## Operating rules
@@ -157,4 +158,140 @@ Treat any grep match as a failure. The final line must be
 
 For the default one-shot CI-equivalent single-Node run, use `make test-e2e`
 with the same exports. Use `make lint` for the repository shell/Docker lint
-gate. Cluster and real-host verification are separate gates.
+gate.
+
+## Cluster verification
+
+The cluster harness is a **single-host Docker Compose simulation** of three
+Nodes. It is not real three-host proof. The root `docker-compose.yml` remains
+the one-Node host-network operational template. Use the same rules as above:
+run from the repository root, stop on failure, serialize runs, and never adopt
+a Compose project the harness did not create.
+
+### Cluster port block
+
+Keep this block in one shell for every cluster command. It avoids the
+single-Node block and the cluster defaults.
+
+```sh
+export CW_E2E_PEBBLE_PORT=35000
+export CW_E2E_PEBBLE_MGMT_PORT=36000
+export CW_E2E_CHALLTESTSRV_DNS_PORT=39053
+export CW_E2E_CHALLTESTSRV_HTTP_PORT=39055
+export CW_E2E_ETCD1_PORT=33379
+export CW_E2E_ETCD2_PORT=33380
+export CW_E2E_ETCD3_PORT=33381
+export CW_E2E_APISIX1_ADMIN_PORT=40180
+export CW_E2E_APISIX2_ADMIN_PORT=40181
+export CW_E2E_APISIX3_ADMIN_PORT=40182
+export CW_E2E_APISIX1_SSL_PORT=40343
+export CW_E2E_APISIX2_SSL_PORT=40344
+export CW_E2E_APISIX3_SSL_PORT=40345
+```
+
+### Cluster launch and doctor
+
+```sh
+git submodule update --init --recursive
+sh tests/e2e/cluster/run.sh up
+sh tests/e2e/cluster/run.sh doctor
+```
+
+`up` builds one image and starts three etcd members, waits for quorum, then
+starts three APISIX instances. `doctor` is read-only and must end with
+`doctor ok` and `doctor/doctor.rc` containing `0`. The Certwarden contexts are
+not long-running services.
+
+### Cluster drive
+
+Run the PR core, which includes one etcd member down, then collect and clean:
+
+```sh
+sh tests/e2e/cluster/run.sh drive all
+sh tests/e2e/cluster/run.sh collect
+sh tests/e2e/cluster/run.sh down
+```
+
+Run the nightly/manual failure groups against an already staged cluster:
+
+```sh
+sh tests/e2e/cluster/run.sh drive failure-recovery
+sh tests/e2e/cluster/run.sh scenario all
+sh tests/e2e/cluster/run.sh drive etcd-quorum-nightly
+sh tests/e2e/cluster/run.sh drive restart-matrix
+```
+
+The one-shot wrappers are:
+
+```sh
+make test-e2e-cluster
+make test-e2e-cluster-restart
+make test-e2e-cluster-nightly
+```
+
+`drive all` is the PR core and excludes nightly/manual scenarios. `nightly`
+runs the PR core, #19 failure recovery, #20 scenarios, #21 quorum matrix, and
+#23 restart matrix. `drive restart-matrix` runs the five restart modes with
+volume-deleting reinitialization last.
+
+### Cluster evidence
+
+Refresh evidence after a drive and inspect the current run:
+
+```sh
+sh tests/e2e/cluster/run.sh collect
+cat .e2e-evidence/cluster-current
+run=$(cat .e2e-evidence/cluster-current)
+jq . "$run/manifest.json"
+find "$run" -maxdepth 3 -type f | sort
+cat "$run/security/private-key-scan.txt"
+cat "$run/state/env"
+```
+
+Required evidence includes per-Node Cycle logs/rc, per-APISIX serving
+fingerprints, redacted issued/SSL/lock metadata, quorum/member state,
+scenario results, doctor output, and `manifest.json` with
+`topology: single-host-3-node-simulation` and `simulation: true`. The final
+private-key line must be `private key scan: clean`.
+
+### Cluster cleanup
+
+```sh
+sh tests/e2e/cluster/run.sh down
+cat "$(cat .e2e-evidence/cluster-current)/down/result.json"
+cat "$(cat .e2e-evidence/cluster-current)/security/private-key-scan.txt"
+```
+
+`down/result.json` must have `rc: 0`. Evidence must survive `down`; `make
+clean` removes only `.cache` and does not stop the run.
+
+### Coverage report
+
+After single-Node and cluster runs, generate the tier report:
+
+```sh
+make test-e2e-coverage
+cat .e2e-evidence/coverage/coverage.md
+jq . .e2e-evidence/coverage/coverage.json
+```
+
+The report separates Bats, single Node, single-host cluster simulation, real
+three-host, and Cloudflare/Let's Encrypt staging. Unexecuted entries are
+`unverified`, never `passed`. PR and nightly/manual tiers are listed with
+duration and timeout.
+
+### Maintenance outcomes
+
+Report exactly one outcome:
+
+- `clean`: the documented commands and observed end states still match, and
+  live acceptance passes.
+- `changed`: the skill or feature map was updated to match a real harness or
+  product behavior change; rerun live acceptance after the edit.
+- `blocked`: a prerequisite is missing, such as a production cluster
+  deployment definition for real three-host or Cloudflare/public-DNS/staging
+  access for Let's Encrypt staging. Record the attempted path and missing
+  prerequisite; do not mark it verified.
+
+Report product regressions separately from documentation changes. Never
+create a client-specific copy of this skill.
