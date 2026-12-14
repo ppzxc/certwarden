@@ -26,3 +26,36 @@ git submodule update --init --recursive
 ```
 
 Running `make` without a target shows the same help as `make help`.
+
+### Staged end-to-end harness
+
+`make test-e2e` runs the complete single-Node journey and cleans up after
+itself. The same harness can be driven one stage at a time:
+
+```sh
+sh tests/e2e/run.sh up                  # build and start this run
+sh tests/e2e/run.sh doctor               # read-only build/ownership/readiness
+sh tests/e2e/run.sh drive initial-issuance
+sh tests/e2e/run.sh drive renewal
+sh tests/e2e/run.sh drive deploy-recovery
+sh tests/e2e/run.sh collect              # refresh evidence
+sh tests/e2e/run.sh down                 # remove only this run's resources
+```
+
+`drive` accepts `initial-issuance` (or `issuance`), `renewal`,
+`deploy-recovery` (or `recovery`), and `all` (the default). It never tears the
+environment down. `up` and `down` are explicit, and only one run is active at
+a time.
+
+Each run gets its own Compose project and evidence directory under
+`.e2e-evidence/<run-id>/`. Evidence includes Cycle logs and exit codes,
+serving Certificates and fingerprints, issued-copy metadata, lock state,
+doctor output, Compose/etcd/APISIX state, and a manifest. Private key
+material is redacted or removed. `down` keeps the evidence, and `make clean`
+only removes `.cache`, so it cannot delete evidence. CI uploads the evidence
+whether the end-to-end job passes or fails.
+
+Host ports can be overridden per run with `CW_E2E_PEBBLE_PORT`,
+`CW_E2E_PEBBLE_MGMT_PORT`, `CW_E2E_CHALLTESTSRV_DNS_PORT`,
+`CW_E2E_CHALLTESTSRV_HTTP_PORT`, `CW_E2E_ETCD_PORT`,
+`CW_E2E_APISIX_ADMIN_PORT`, and `CW_E2E_APISIX_SSL_PORT`.

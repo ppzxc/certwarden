@@ -76,3 +76,13 @@ jobs:
 
       - name: Pebble Cycle issuance and renewal
         run: make test-e2e
+
+      - name: Upload E2E evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .e2e-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
