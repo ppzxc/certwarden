@@ -47,7 +47,8 @@ demand through `docker compose run`.
 Reusable scenario modules live in `scenarios/`:
 
 - `common.sh`: gated concurrent `run-cycle` launch, bounded fingerprint
-  convergence, serving snapshots, and leader/keep/renew role selection.
+  convergence, serving snapshots, per-scenario issued/lock/APISIX state
+  evidence, and leader/keep/renew role selection.
 - `contention.sh`: on empty state, starts all three Cycles together.
   Exactly one Node must issue through ACME and write; the others exit 0
   with `점유` or a later keep. The lock must be clear afterwards.
@@ -57,9 +58,11 @@ Reusable scenario modules live in `scenarios/`:
 
 `contention` records the leader and assigns the other two Nodes to `keep`
 and `renewal`, so the three roles are always distinct. `keep` runs a
-different Node with `RENEW_THRESHOLD_DAYS=0` and requires no ACME call, no
-SSL write, and no serving/issued fingerprint change. `all` runs
-`contention`, `keep`, `contexts`, `renewal`, and `propagation` in order.
+different Node with `RENEW_THRESHOLD_DAYS=0`, blank ACME settings, and the
+read-only Admin key, so an accidental issuance or SSL write fails closed.
+It requires no ACME call, no SSL write, and no serving/issued fingerprint
+change. `all` runs `contention`, `keep`, `contexts`, `renewal`, and
+`propagation` in order.
 
 ## Evidence
 
@@ -71,11 +74,14 @@ Evidence lives under `.e2e-evidence/cluster-<run-id>/` by default, outside
 - `issued/`: issued-copy metadata (length, fingerprint, lease, `recorded_at`)
 - `locks/`, `doctor/`, `apisix/`, `etcd/`, `features/`, `up/`, `down/`
 - `scenarios/contention/`: per-Node rc/log role, leader, before/after
-  serving fingerprints, and the keep/renew role assignment
+  serving fingerprints, the keep/renew role assignment, and redacted
+  `issued.json`, `lock.json`, and per-APISIX `apisixN.json` state
 - `scenarios/keep/`: before/after fingerprints plus issued `recorded_at`
-  and SSL `update_time` proof that a different Node wrote nothing
+  and SSL `update_time` proof that a different Node wrote nothing, with the
+  same redacted issued/lock/APISIX state snapshot
 - `scenarios/renewal/`: before/after fingerprints proving all three APISIX
-  endpoints replaced the old Certificate after DNS-01 renewal
+  endpoints replaced the old Certificate after DNS-01 renewal, with the
+  renewed issued/lock/APISIX state snapshot
 - `security/private-key-scan.txt`: private-key block scan result
 - `manifest.json`: `topology: single-host-3-node-simulation`,
   `simulation: true`, all node ports, cycle results, and file hashes

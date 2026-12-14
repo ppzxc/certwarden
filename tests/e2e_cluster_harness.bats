@@ -45,6 +45,24 @@ EOF
   # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"
   cw_cluster_defaults
+
+  cw_test_write_issued() {
+    mkdir -p "$CW_E2E_RUN_DIR/issued"
+    jq -n '{id: "1", recorded_at: 100, fullchain_sha256: "NEW",
+      has_private_key: true}' > "$CW_E2E_RUN_DIR/issued/1.json"
+  }
+  cw_test_write_lock() {
+    mkdir -p "$CW_E2E_RUN_DIR/locks"
+    jq -n '{state: "clear"}' > "$CW_E2E_RUN_DIR/locks/certwarden.json"
+  }
+  cw_test_write_apisix() {
+    mkdir -p "$CW_E2E_RUN_DIR/apisix"
+    for _cw_test_state_node in 1 2 3; do
+      jq -n --arg node "apisix$_cw_test_state_node" \
+        '{node: $node, cert_sha256: "ABC", has_private_key: true}' \
+        > "$CW_E2E_RUN_DIR/apisix/ssl-1-apisix$_cw_test_state_node.json"
+    done
+  }
 }
 
 @test "cluster CLI documents every staged entry point" {
@@ -90,6 +108,53 @@ EOF
     *"compose -p certwarden-e2e-cluster-test-run"*"run --rm --no-deps -T -e RENEW_THRESHOLD_DAYS=0 certwarden-b run-cycle"*) ;;
     *) return 1 ;;
   esac
+}
+
+@test "cluster keep cycle uses no-ACME and read-only Admin credentials" {
+  mkdir -p "$CW_E2E_RUN_DIR/cycles" "$CW_E2E_TMP"
+  : > "$DOCKER_STUB_LOG"
+
+  run cw_cluster_cycle_keep b keep-b
+
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CW_E2E_RUN_DIR/cycles/keep-b.rc")" -eq 0 ]
+  run cat "$DOCKER_STUB_LOG"
+  case $output in
+    *"run --rm --no-deps -T -e RENEW_THRESHOLD_DAYS=0 -e ACME_ACCOUNT_EMAIL= -e ACME_SERVER= -e APISIX_ADMIN_KEY=e2e-viewer-key certwarden-b run-cycle"*) ;;
+    *) return 1 ;;
+  esac
+}
+
+@test "scenario state evidence preserves issued metadata and lock" {
+  cw_record_issued() {
+    mkdir -p "$CW_E2E_RUN_DIR/issued"
+    jq -n '{id: "1", recorded_at: 100, fullchain_sha256: "ABC",
+      has_private_key: true}' > "$CW_E2E_RUN_DIR/issued/1.json"
+  }
+  cw_record_lock() {
+    mkdir -p "$CW_E2E_RUN_DIR/locks"
+    jq -n '{state: "clear"}' > "$CW_E2E_RUN_DIR/locks/certwarden.json"
+  }
+  cw_cluster_record_apisix_all() {
+    mkdir -p "$CW_E2E_RUN_DIR/apisix"
+    for _cw_test_node in 1 2 3; do
+      jq -n --arg node "apisix$_cw_test_node" \
+        '{node: $node, cert_sha256: "ABC", has_private_key: true}' \
+        > "$CW_E2E_RUN_DIR/apisix/ssl-1-apisix$_cw_test_node.json"
+    done
+  }
+
+  run cw_cluster_scenario_record_state contention
+
+  [ "$status" -eq 0 ]
+  for _cw_test_file in issued.json lock.json apisix1.json apisix2.json apisix3.json; do
+    [ -f "$CW_E2E_RUN_DIR/scenarios/contention/$_cw_test_file" ]
+  done
+  run jq -e '.recorded_at == 100 and .fullchain_sha256 == "ABC"' \
+    "$CW_E2E_RUN_DIR/scenarios/contention/issued.json"
+  [ "$status" -eq 0 ]
+  run jq -er '.state' "$CW_E2E_RUN_DIR/scenarios/contention/lock.json"
+  [ "$output" = clear ]
 }
 
 @test "three-APISIX convergence requires one shared fingerprint" {
@@ -326,16 +391,16 @@ c" ]
   cw_cluster_assert_converged() { return 0; }
   cw_cluster_assert_issued_namespace() { return 0; }
   cw_assert_issued_copy() { return 0; }
-  cw_record_issued() { return 0; }
+  cw_record_issued() { cw_test_write_issued; }
   cw_cluster_assert_single_ssl() { return 0; }
   cw_assert_lock_clear() { return 0; }
-  cw_record_lock() { return 0; }
+  cw_record_lock() { cw_test_write_lock; }
   cw_cluster_serving_fingerprint() {
     printf 'NEW\n' > "$3"
     printf 'NEW\n'
   }
   cw_cluster_record_etcd() { return 0; }
-  cw_cluster_record_apisix_all() { return 0; }
+  cw_cluster_record_apisix_all() { cw_test_write_apisix; }
 
   run cw_scenario_contention
 
@@ -361,7 +426,7 @@ c" ]
   cw_cluster_scenario_assert_snapshot_converged() { return 0; }
   cw_cluster_issued_recorded_at() { printf '100\n'; }
   cw_cluster_ssl_update_time() { printf '200\n'; }
-  cw_cluster_cycle() {
+  cw_cluster_cycle_keep() {
     _cw_test_name=$2
     mkdir -p "$CW_E2E_RUN_DIR/cycles"
     printf '0\n' > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.rc"
@@ -371,9 +436,10 @@ c" ]
   }
   cw_assert_no_cloudflare() { return 0; }
   cw_assert_lock_clear() { return 0; }
-  cw_record_lock() { return 0; }
+  cw_record_issued() { cw_test_write_issued; }
+  cw_record_lock() { cw_test_write_lock; }
   cw_cluster_record_etcd() { return 0; }
-  cw_cluster_record_apisix_all() { return 0; }
+  cw_cluster_record_apisix_all() { cw_test_write_apisix; }
 
   run cw_scenario_keep
 
@@ -440,9 +506,9 @@ c" ]
   }
   cw_cluster_assert_single_ssl() { return 0; }
   cw_assert_lock_clear() { return 0; }
-  cw_record_lock() { return 0; }
+  cw_record_lock() { cw_test_write_lock; }
   cw_cluster_record_etcd() { return 0; }
-  cw_cluster_record_apisix_all() { return 0; }
+  cw_cluster_record_apisix_all() { cw_test_write_apisix; }
 
   run cw_scenario_cluster_renewal
 
@@ -474,12 +540,12 @@ c" ]
   cw_cluster_assert_converged() { return 0; }
   cw_cluster_assert_issued_namespace() { return 0; }
   cw_assert_issued_copy() { return 0; }
-  cw_record_issued() { return 0; }
+  cw_record_issued() { cw_test_write_issued; }
   cw_cluster_assert_single_ssl() { return 0; }
   cw_assert_lock_clear() { return 0; }
-  cw_record_lock() { return 0; }
+  cw_record_lock() { cw_test_write_lock; }
   cw_cluster_record_etcd() { return 0; }
-  cw_cluster_record_apisix_all() { return 0; }
+  cw_cluster_record_apisix_all() { cw_test_write_apisix; }
   cw_cluster_scenario_snapshot() { return 0; }
   cw_cluster_scenario_assert_snapshot_converged() { return 0; }
   cw_cluster_cycle_concurrent() {
@@ -548,9 +614,9 @@ c" ]
   cw_assert_issued_copy() { return 0; }
   cw_cluster_assert_single_ssl() { return 0; }
   cw_assert_lock_clear() { return 0; }
-  cw_record_lock() { return 0; }
+  cw_record_lock() { cw_test_write_lock; }
   cw_cluster_record_etcd() { return 0; }
-  cw_cluster_record_apisix_all() { return 0; }
+  cw_cluster_record_apisix_all() { cw_test_write_apisix; }
   cw_assert_no_cloudflare() { return 0; }
   cw_cluster_issued_recorded_at() { printf '100\n'; }
   cw_record_issued() {

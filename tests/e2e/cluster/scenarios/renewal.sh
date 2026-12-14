@@ -5,12 +5,26 @@
 
 cw_scenario_cluster_renewal() {
   _cw_renewal_node=${1:-}
+  _cw_renewal_roles=0
+  if cw_cluster_scenario_roles_load; then
+    _cw_renewal_roles=1
+  fi
   if [ -z "$_cw_renewal_node" ]; then
-    if cw_cluster_scenario_roles_load; then
+    if [ "$_cw_renewal_roles" -eq 1 ]; then
       _cw_renewal_node=$CW_E2E_RENEW_NODE
     else
       _cw_renewal_node=c
     fi
+  fi
+  if [ "$_cw_renewal_roles" -eq 1 ]; then
+    [ "$_cw_renewal_node" != "$CW_E2E_CONTENTION_LEADER" ] || {
+      cw_fail "renewal Node must differ from the contention leader"
+      return 1
+    }
+    [ "$_cw_renewal_node" != "$CW_E2E_KEEP_NODE" ] || {
+      cw_fail "renewal Node must differ from the keep Node"
+      return 1
+    }
   fi
   _cw_renewal_dir=$(cw_cluster_scenario_dir renewal) || return 1
   cw_cluster_scenario_snapshot renewal/before \
@@ -67,7 +81,7 @@ cw_scenario_cluster_renewal() {
   _cw_renewal_after_recorded=$(cw_cluster_issued_recorded_at 1) || return 1
   cw_cluster_assert_single_ssl || return 1
   cw_assert_lock_clear || return 1
-  cw_record_lock
+  cw_cluster_scenario_record_state renewal || return 1
   jq -n \
     --arg node "$_cw_renewal_node" \
     --argjson rc "$(cat "$CW_E2E_RUN_DIR/cycles/renewal-$_cw_renewal_node.rc")" \
@@ -83,7 +97,6 @@ cw_scenario_cluster_renewal() {
       dns01: true, acme: true}' \
     > "$_cw_renewal_dir/result.json"
   cw_cluster_record_etcd || true
-  cw_cluster_record_apisix_all || true
 }
 
 cw_feature_cluster_renewal() {

@@ -113,6 +113,52 @@ cw_scenario_assert_no_acme() {
   fi
 }
 
+# A keep Cycle must not be able to issue or write. Reuse the single-Node
+# no-ACME/read-only Admin wrapper so an accidental renew or Admin write
+# fails closed instead of silently changing the Certificate.
+cw_cluster_cycle_keep() {
+  _cw_cluster_keep_node=$1
+  _cw_cluster_keep_name=$2
+  shift 2
+  CW_E2E_CERTWARDEN_SERVICE=certwarden-$_cw_cluster_keep_node
+  export CW_E2E_CERTWARDEN_SERVICE
+  cw_run_cycle_keep "$_cw_cluster_keep_name" "$@"
+}
+
+# Preserve per-scenario state that later scenarios and collect would
+# otherwise overwrite. Issued metadata and APISIX Admin records are
+# already redacted; no private key material is copied.
+cw_cluster_scenario_record_state() {
+  _cw_scenario_state_name=$1
+  _cw_scenario_state_dir=$(cw_cluster_scenario_dir \
+    "$_cw_scenario_state_name") || return 1
+  _cw_scenario_state_rc=0
+  cw_record_issued 1 || _cw_scenario_state_rc=1
+  if [ -f "$CW_E2E_RUN_DIR/issued/1.json" ]; then
+    cp "$CW_E2E_RUN_DIR/issued/1.json" \
+      "$_cw_scenario_state_dir/issued.json"
+  else
+    _cw_scenario_state_rc=1
+  fi
+  cw_record_lock || _cw_scenario_state_rc=1
+  if [ -f "$CW_E2E_RUN_DIR/locks/certwarden.json" ]; then
+    cp "$CW_E2E_RUN_DIR/locks/certwarden.json" \
+      "$_cw_scenario_state_dir/lock.json"
+  else
+    _cw_scenario_state_rc=1
+  fi
+  cw_cluster_record_apisix_all || _cw_scenario_state_rc=1
+  for _cw_scenario_state_node in 1 2 3; do
+    if [ -f "$CW_E2E_RUN_DIR/apisix/ssl-1-apisix$_cw_scenario_state_node.json" ]; then
+      cp "$CW_E2E_RUN_DIR/apisix/ssl-1-apisix$_cw_scenario_state_node.json" \
+        "$_cw_scenario_state_dir/apisix$_cw_scenario_state_node.json"
+    else
+      _cw_scenario_state_rc=1
+    fi
+  done
+  return "$_cw_scenario_state_rc"
+}
+
 # Capture all three serving endpoints into a scenario evidence directory.
 cw_cluster_scenario_snapshot() {
   _cw_snap_name=$1

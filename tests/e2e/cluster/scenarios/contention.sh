@@ -66,14 +66,13 @@ cw_scenario_contention() {
     alpha.certwarden.test beta.certwarden.test || return 1
   cw_cluster_assert_issued_namespace || return 1
   cw_assert_issued_copy 1 || return 1
-  cw_record_issued 1 || return 1
   cw_cluster_assert_single_ssl || return 1
   cw_assert_lock_clear || return 1
-  cw_record_lock
   cw_cluster_scenario_snapshot contention/after \
     alpha.certwarden.test || return 1
   cw_cluster_scenario_assert_snapshot_converged \
     "$CW_E2E_RUN_DIR/scenarios/contention/after" || return 1
+  cw_cluster_scenario_record_state contention || return 1
   cw_cluster_scenario_roles_write "$_cw_contention_leader" || return 1
   jq -s \
     --arg leader "$_cw_contention_leader" \
@@ -82,7 +81,6 @@ cw_scenario_contention() {
     "$_cw_contention_dir"/node-?.json \
     > "$_cw_contention_dir/result.json"
   cw_cluster_record_etcd || true
-  cw_cluster_record_apisix_all || true
 }
 
 cw_scenario_keep() {
@@ -108,8 +106,7 @@ cw_scenario_keep() {
   _cw_keep_before_update=$(cw_cluster_ssl_update_time \
     "$CW_E2E_APISIX1_ADMIN_PORT" 1) || return 1
 
-  cw_cluster_cycle "$_cw_keep_node" "keep-$_cw_keep_node" \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+  cw_cluster_cycle_keep "$_cw_keep_node" "keep-$_cw_keep_node" || return 1
   _cw_keep_log=$CW_E2E_RUN_DIR/cycles/keep-$_cw_keep_node.log
   cw_assert_no_cloudflare "$_cw_keep_log" || return 1
   cw_scenario_assert_no_acme "$_cw_keep_log" || return 1
@@ -140,7 +137,7 @@ cw_scenario_keep() {
   cw_cluster_scenario_assert_snapshot_converged \
     "$CW_E2E_RUN_DIR/scenarios/keep/after" || return 1
   cw_assert_lock_clear || return 1
-  cw_record_lock
+  cw_cluster_scenario_record_state keep || return 1
   jq -n \
     --arg node "$_cw_keep_node" \
     --argjson rc "$(cat "$CW_E2E_RUN_DIR/cycles/keep-$_cw_keep_node.rc")" \
@@ -158,7 +155,6 @@ cw_scenario_keep() {
       acme: false, ssl_write: false}' \
     > "$_cw_keep_dir/result.json"
   cw_cluster_record_etcd || true
-  cw_cluster_record_apisix_all || true
 }
 
 cw_feature_cluster_contention() {
