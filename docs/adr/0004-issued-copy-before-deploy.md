@@ -8,13 +8,13 @@ decision-makers: ppzxc
 
 ## Context and Problem Statement
 
-발급은 성공하고 **SSL resource** 반영은 실패하면, 다음 **Cycle**은 옛 `validity_end`만 보고 다시 발급한다. **Leader**가 바뀌어도 그 발급본으로 배포만 다시 하려면 발급본을 어디에 둘 것인가?
+발급은 성공하고 **SSL resource** 반영은 실패하면, 다음 **Cycle**은 서빙 중인 **Certificate**의 옛 만료 시각만 보고 다시 발급한다. **Leader**가 바뀌어도 그 발급본으로 배포만 다시 하려면 발급본을 어디에 둘 것인가?
 
 ## Decision Drivers
 
 * **Leader**가 바뀌어도 발급본이 남아 있다.
 * 배포 실패가 ACME 재발급으로 이어지지 않는다.
-* 갱신 판단의 기준은 [0002](0002-apisix-expiry-authority.md) 그대로다.
+* 갱신 판단의 기준은 [0006](0006-serving-certificate-expiry.md) 그대로다.
 
 ## Considered Options
 
@@ -40,7 +40,7 @@ Chosen option: "같은 etcd의 `/certwarden/issued/<ssl-id>`에 개인키와 ful
 
 * 배포 실패를 주입한 다음 **Cycle**이 ACME를 호출하지 않고 **SSL resource**를 갱신한다. 이 확인은 #4의 `run-cycle` 통합에서 수행한다.
 * **SSL resource**가 404이고 발급본이 있으면 발급 없이 배포만 한다.
-* 갱신 여부 판단은 `validity_end`만 읽는다.
+* 갱신 여부 판단은 서빙 **Certificate**의 `notAfter`만 읽는다.
 
 ## Pros and Cons of the Options
 
@@ -63,4 +63,4 @@ Chosen option: "같은 etcd의 `/certwarden/issued/<ssl-id>`에 개인키와 ful
 ## More Information
 
 * 락과 같은 etcd를 쓰는 결정은 [0001](0001-try-lock-on-apisix-etcd.md)이다.
-* 만료 기준은 [0002](0002-apisix-expiry-authority.md)이다.
+* 만료 기준은 [0006](0006-serving-certificate-expiry.md)이다.

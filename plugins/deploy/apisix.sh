@@ -16,6 +16,14 @@ _cw_deploy_admin_timeout_value() {
   printf '%s\n' "$_cw_deploy_timeout"
 }
 
+_cw_deploy_write_guard() {
+  if [ -z "${CERTWARDEN_WRITE_GUARD:-}" ]; then
+    return 0
+  fi
+  command -v "$CERTWARDEN_WRITE_GUARD" > /dev/null 2>&1 || return 2
+  "$CERTWARDEN_WRITE_GUARD"
+}
+
 _cw_deploy_admin_get() {
   if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
     return 2
@@ -47,18 +55,48 @@ _cw_deploy_admin_get() {
   rm -f "$_cw_deploy_admin_body"
 }
 
-_cw_deploy_validity_end_from_json() {
-  _cw_deploy_validity_end=$(printf '%s' "$1" | jq -er '
+_cw_deploy_expiry_from_json() {
+  _cw_deploy_expiry_cert_file=$(mktemp) || return 2
+  if ! printf '%s' "$1" | jq -erj '
     if type == "object"
       and (.value | type) == "object"
-      and (.value.validity_end | type) == "number"
-    then .value.validity_end | tostring
-    else error("validity_end is unavailable")
+      and (.value.cert | type) == "string"
+      and (.value.cert | length) > 0
+    then .value.cert
+    else error("serving Certificate is unavailable")
     end
-  ' 2> /dev/null) || return 2
-  _cw_deploy_validity_end=$(_cw_deploy_decimal_normalize \
-    "$_cw_deploy_validity_end") || return 2
-  printf '%s\n' "$_cw_deploy_validity_end"
+  ' > "$_cw_deploy_expiry_cert_file" 2> /dev/null; then
+    rm -f "$_cw_deploy_expiry_cert_file"
+    return 2
+  fi
+  _cw_deploy_expiry_end=$(openssl x509 \
+    -in "$_cw_deploy_expiry_cert_file" \
+    -noout \
+    -enddate 2> /dev/null) || {
+      rm -f "$_cw_deploy_expiry_cert_file"
+      return 2
+    }
+  rm -f "$_cw_deploy_expiry_cert_file"
+  case $_cw_deploy_expiry_end in
+    notAfter=*) ;;
+    *) return 2 ;;
+  esac
+  _cw_deploy_expiry_date=$(printf '%s' "${_cw_deploy_expiry_end#notAfter=}" |
+    tr -s ' ')
+  _cw_deploy_expiry_epoch=$(LC_ALL=C jq -rn --arg value "$_cw_deploy_expiry_date" '
+    try (
+      ($value | strptime("%b %d %H:%M:%S %Y GMT") | mktime) as $epoch
+      | if ($epoch | type) == "number"
+        then $epoch | tostring
+        else error("invalid notAfter")
+        end
+    )
+    catch empty
+  ' 2> /dev/null)
+  [ -n "$_cw_deploy_expiry_epoch" ] || return 2
+  _cw_deploy_expiry_epoch=$(_cw_deploy_decimal_normalize \
+    "$_cw_deploy_expiry_epoch") || return 2
+  printf '%s\n' "$_cw_deploy_expiry_epoch"
 }
 
 _cw_now_epoch() {
@@ -144,7 +182,7 @@ _cw_deploy_threshold_seconds() {
 }
 
 _cw_deploy_renew_due() {
-  _cw_deploy_due_end=$(_cw_deploy_validity_end_from_json "$1") || return 2
+  _cw_deploy_due_end=$(_cw_deploy_expiry_from_json "$1") || return 2
   _cw_deploy_due_now=$(_cw_now_epoch) || return 2
   _cw_deploy_due_now=$(_cw_deploy_decimal_normalize \
     "$_cw_deploy_due_now") || return 2
@@ -155,7 +193,7 @@ _cw_deploy_renew_due() {
 cw_deploy_get_expiry_epoch() {
   _cw_deploy_ssl_id > /dev/null || return 2
   _cw_deploy_expiry_body=$(_cw_deploy_admin_get) || return $?
-  _cw_deploy_validity_end_from_json "$_cw_deploy_expiry_body"
+  _cw_deploy_expiry_from_json "$_cw_deploy_expiry_body"
 }
 
 cw_deploy_reconcile() {
@@ -421,6 +459,7 @@ cw_deploy_apply() {
     --rawfile cert "$2" \
     --argjson snis "$_cw_deploy_apply_snis" \
     '{cert: $cert, key: $key, snis: $snis}' 2> /dev/null) || return 2
+  _cw_deploy_write_guard || return 2
   _cw_deploy_admin_put_json "$_cw_deploy_apply_body"
 }
 
@@ -442,6 +481,7 @@ cw_deploy_publish() {
     --rawfile fullchain "$2" \
     --argjson recorded_at "$_cw_deploy_publish_now" \
     '{key: $key, fullchain: $fullchain, recorded_at: $recorded_at}' 2> /dev/null) || return 2
+  _cw_deploy_write_guard || return 2
   _cw_deploy_etcd_put "/certwarden/issued/$_cw_deploy_publish_id" \
     "$_cw_deploy_publish_json" || return 2
   cw_deploy_apply "$1" "$2"

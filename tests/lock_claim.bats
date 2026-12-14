@@ -19,6 +19,12 @@ setup() {
   . "$CERTWARDEN_ROOT/tests/lock_etcd.sh"
   cw_test_etcd_start 23790 23890
   # shellcheck disable=SC1091
+  . "$CERTWARDEN_ROOT/tests/deploy_admin.sh"
+  cw_test_admin_start
+  cw_test_admin_respond_serving_cert
+  DOMAINS=example.com
+  export DOMAINS
+  # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/lib/common.sh"
   # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/lib/lock.sh"
@@ -27,6 +33,7 @@ setup() {
 }
 
 teardown() {
+  cw_test_admin_stop
   cw_test_etcd_stop
 }
 

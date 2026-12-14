@@ -1,0 +1,110 @@
+name: certwarden-e2e
+
+services:
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+    command:
+      - -config
+      - /test/config/pebble-config.json
+      - -dnsserver
+      - challtestsrv:8053
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+      PEBBLE_AUTHZREUSE: "0"
+    volumes:
+      - ./pebble-config.json:/test/config/pebble-config.json:ro
+    ports:
+      - "24000:14000"
+      - "25000:15000"
+    networks:
+      - e2e
+
+  challtestsrv:
+    image: ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c
+    command:
+      - -dnsserver
+      - :8053
+      - -management
+      - :8055
+      - -http01
+      - ""
+      - -https01
+      - ""
+      - -tlsalpn01
+      - ""
+      - -doh
+      - ""
+    ports:
+      - "28053:8053/udp"
+      - "28053:8053/tcp"
+      - "28055:8055"
+    networks:
+      - e2e
+
+  etcd:
+    image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    command:
+      - /usr/local/bin/etcd
+      - --name=default
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd:2380
+      - --initial-cluster=default=http://etcd:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=certwarden-e2e
+    ports:
+      - "22379:2379"
+    networks:
+      - e2e
+
+  apisix:
+    image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    volumes:
+      - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    ports:
+      - "29180:9180"
+      - "29443:9443"
+    networks:
+      - e2e
+
+  certwarden:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: certwarden:e2e
+    entrypoint:
+      - /usr/local/bin/certwarden
+    environment:
+      LOCK_BACKEND: etcd
+      DEPLOY_TARGET: apisix
+      DOMAINS: alpha.certwarden.test,beta.certwarden.test
+      ACME_ACCOUNT_EMAIL: certwarden@example.test
+      ACME_SERVER: https://pebble:14000/dir
+      ACME_DNS_HOOK: dns_challtestsrv
+      ACME_DNS_SLEEP: "0"
+      CHALLTESTSRV_URL: http://challtestsrv:8055
+      CA_BUNDLE: /etc/certwarden/pebble.minica.pem
+      CF_Token: ""
+      RENEW_THRESHOLD_DAYS: "30"
+      ETCD_ENDPOINTS: http://etcd:2379
+      ETCD_LOCK_KEY: /locks/certwarden
+      APISIX_ADMIN_URL: http://apisix:9180/apisix/admin/ssls/1
+      APISIX_ADMIN_KEY: e2e-admin-key
+      APISIX_ADMIN_TIMEOUT_SECONDS: "10"
+      APISIX_SNIS: ""
+    volumes:
+      - acme-state:/var/lib/certwarden/acme
+      - ./dnsapi:/usr/lib/acme.sh/dnsapi:ro
+      - ./pebble.minica.pem:/etc/certwarden/pebble.minica.pem:ro
+    networks:
+      - e2e
+
+networks:
+  e2e:
+    driver: bridge
+
+volumes:
+  acme-state:

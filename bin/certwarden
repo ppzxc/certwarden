@@ -1,7 +1,16 @@
 #!/bin/sh
 set -eu
 
-CERTWARDEN_ROOT=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+_cw_certwarden_bin=$0
+while [ -L "$_cw_certwarden_bin" ]; do
+  _cw_certwarden_dir=$(CDPATH='' cd -- "$(dirname "$_cw_certwarden_bin")" && pwd)
+  _cw_certwarden_target=$(readlink "$_cw_certwarden_bin") || break
+  case $_cw_certwarden_target in
+    /*) _cw_certwarden_bin=$_cw_certwarden_target ;;
+    *) _cw_certwarden_bin=$_cw_certwarden_dir/$_cw_certwarden_target ;;
+  esac
+done
+CERTWARDEN_ROOT=$(CDPATH='' cd -- "$(dirname "$_cw_certwarden_bin")/.." && pwd)
 export CERTWARDEN_ROOT
 
 # shellcheck disable=SC1091
@@ -10,8 +19,18 @@ export CERTWARDEN_ROOT
 . "$CERTWARDEN_ROOT/lib/lock.sh"
 # shellcheck disable=SC1091
 . "$CERTWARDEN_ROOT/lib/acme.sh"
+# shellcheck disable=SC1091
+. "$CERTWARDEN_ROOT/plugins/deploy/apisix.sh"
 
-trap _cw_lock_exit_trap EXIT INT TERM
+# shellcheck disable=SC2329
+_cw_cycle_exit_trap() {
+  _cw_cycle_status=$?
+  trap - EXIT INT TERM
+  _cw_acme_cleanup || true
+  _cw_lock_release || true
+  exit "$_cw_cycle_status"
+}
+trap _cw_cycle_exit_trap EXIT INT TERM
 
 if [ "$#" -ne 1 ] || [ "$1" != "run-cycle" ]; then
   _cw_err "usage: certwarden run-cycle"
@@ -33,10 +52,51 @@ status=0
 # shellcheck disable=SC2119
 _cw_lock_hold || status=$?
 if [ "$status" -ne 0 ]; then
-  # shellcheck disable=SC2119
-  _cw_lock_release || true
   exit 2
 fi
+
+CERTWARDEN_WRITE_GUARD=_cw_lock_hold
+export CERTWARDEN_WRITE_GUARD
+
+status=0
+action=$(cw_deploy_reconcile) || status=$?
+if [ "$status" -ne 0 ]; then
+  exit 2
+fi
+
+case $action in
+  keep | deployed)
+    exit 0
+    ;;
+  issue | renew)
+    status=0
+    _cw_acme_issue "$action" || status=$?
+    if [ "$status" -ne 0 ]; then
+      exit 2
+    fi
+
+    # ACME can outlive the Leader. Never write a dead lock's result.
+    status=0
+    # shellcheck disable=SC2119
+    _cw_lock_hold || status=$?
+    if [ "$status" -ne 0 ]; then
+      _cw_acme_cleanup
+      exit 2
+    fi
+
+    status=0
+    cw_deploy_publish \
+      "$_cw_acme_key_file" \
+      "$_cw_acme_fullchain_file" || status=$?
+    _cw_acme_cleanup
+    if [ "$status" -ne 0 ]; then
+      exit 2
+    fi
+    ;;
+  *)
+    exit 2
+    ;;
+esac
 
 status=0
 # shellcheck disable=SC2119
