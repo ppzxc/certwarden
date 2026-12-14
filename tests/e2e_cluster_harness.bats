@@ -165,3 +165,407 @@ EOF
   ' "$CW_E2E_RUN_DIR/manifest.json"
   [ "$status" -eq 0 ]
 }
+
+@test "cluster scenario modules expose contention, keep, and renewal" {
+  [ -f "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/common.sh" ]
+  [ -f "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/contention.sh" ]
+  [ -f "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/renewal.sh" ]
+  for function in \
+    cw_cluster_cycle_concurrent \
+    cw_cluster_scenario_roles_write \
+    cw_scenario_contention \
+    cw_scenario_keep \
+    cw_scenario_cluster_renewal
+  do
+    run command -v "$function"
+    [ "$status" -eq 0 ]
+  done
+}
+
+@test "concurrent Cycles start every Node and wait for every result" {
+  cw_cluster_cycle() {
+    _cw_test_node=$1
+    _cw_test_name=$2
+    printf '%s\n' "$_cw_test_node" >> "$BATS_TEST_TMPDIR/started.nodes"
+    printf '%s\n' "$_cw_test_name" > "$CW_E2E_TMP/$_cw_test_name.name"
+    mkdir -p "$CW_E2E_RUN_DIR/cycles"
+    _cw_test_rc=0
+    [ "$_cw_test_node" = b ] && _cw_test_rc=7
+    printf '%s\n' "$_cw_test_rc" > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.rc"
+    return "$_cw_test_rc"
+  }
+  : > "$BATS_TEST_TMPDIR/started.nodes"
+
+  run cw_cluster_cycle_concurrent contention cw_cluster_cycle a b c
+
+  [ "$status" -ne 0 ]
+  run sort "$BATS_TEST_TMPDIR/started.nodes"
+  [ "$output" = "a
+b
+c" ]
+  for node in a b c; do
+    [ -f "$CW_E2E_TMP/contention-$node.name" ]
+  done
+  [ "$(cat "$CW_E2E_RUN_DIR/cycles/contention-b.rc")" -eq 7 ]
+}
+
+@test "contention roles choose a different keep Node and a third renew Node" {
+  for roles in 'a b c' 'b c a' 'c a b'; do
+    # shellcheck disable=SC2086
+    set -- $roles
+    cw_cluster_scenario_roles_write "$1"
+    # shellcheck disable=SC1090
+    . "$CW_E2E_RUN_DIR/scenarios/contention/roles.env"
+    [ "$CW_E2E_CONTENTION_LEADER" = "$1" ]
+    [ "$CW_E2E_KEEP_NODE" = "$2" ]
+    [ "$CW_E2E_RENEW_NODE" = "$3" ]
+  done
+}
+
+@test "cluster all drives contention, keep, contexts, renewal, propagation" {
+  cw_drive_one() {
+    printf '%s\n' "$1" >> "$BATS_TEST_TMPDIR/features.log"
+  }
+  : > "$BATS_TEST_TMPDIR/features.log"
+
+  run cw_feature_all
+
+  [ "$status" -eq 0 ]
+  printf '%s\n' contention keep contexts renewal propagation \
+    > "$BATS_TEST_TMPDIR/features.expected"
+  diff -u "$BATS_TEST_TMPDIR/features.expected" \
+    "$BATS_TEST_TMPDIR/features.log"
+}
+
+@test "cluster drive registers contention, keep, and renewal scenarios" {
+  cw_run_open() { return 0; }
+  cw_cmd_collect() { return 0; }
+  cw_manifest_write() { return 0; }
+  cw_drive_one() {
+    printf '%s %s\n' "$1" "$2" >> "$BATS_TEST_TMPDIR/dispatch.log"
+  }
+  CW_E2E_STARTED=1
+  export CW_E2E_STARTED
+  : > "$BATS_TEST_TMPDIR/dispatch.log"
+
+  run cw_cmd_drive contention
+  [ "$status" -eq 0 ]
+  run cw_cmd_drive keep
+  [ "$status" -eq 0 ]
+  run cw_cmd_drive renewal
+  [ "$status" -eq 0 ]
+
+  grep -q '^contention cw_feature_cluster_contention$' \
+    "$BATS_TEST_TMPDIR/dispatch.log"
+  grep -q '^keep cw_feature_cluster_keep$' \
+    "$BATS_TEST_TMPDIR/dispatch.log"
+  grep -q '^renewal cw_feature_cluster_renewal$' \
+    "$BATS_TEST_TMPDIR/dispatch.log"
+}
+
+@test "fingerprint convergence waits for all APISIXes to change together" {
+  sleep() { :; }
+  cw_cluster_serving_fingerprint() {
+    _cw_test_fp_port=$1
+    _cw_test_fp_count_file=$BATS_TEST_TMPDIR/fp-count-$_cw_test_fp_port
+    _cw_test_fp_count=0
+    if [ -f "$_cw_test_fp_count_file" ]; then
+      _cw_test_fp_count=$(cat "$_cw_test_fp_count_file")
+    fi
+    _cw_test_fp_count=$((_cw_test_fp_count + 1))
+    printf '%s\n' "$_cw_test_fp_count" > "$_cw_test_fp_count_file"
+    if [ "$_cw_test_fp_count" -lt 2 ]; then
+      printf 'OLD\n'
+    else
+      printf 'NEW\n'
+    fi
+  }
+  CW_E2E_CONVERGE_LIMIT=3
+  export CW_E2E_CONVERGE_LIMIT
+
+  run cw_cluster_wait_fingerprint_change OLD alpha.certwarden.test
+  [ "$status" -eq 0 ]
+
+  cw_cluster_serving_fingerprint() {
+    case $1 in
+      *3) printf 'NEW-A\n' ;;
+      *) printf 'NEW-B\n' ;;
+    esac
+  }
+  CW_E2E_CONVERGE_LIMIT=1
+  export CW_E2E_CONVERGE_LIMIT
+  run cw_cluster_wait_fingerprint_change OLD alpha.certwarden.test
+  [ "$status" -ne 0 ]
+}
+
+@test "contention records one leader and assigns distinct follow-up roles" {
+  cw_cluster_assert_empty() { return 0; }
+  cw_cluster_cycle_concurrent() {
+    for _cw_test_node in a b c; do
+      mkdir -p "$CW_E2E_RUN_DIR/cycles"
+      printf '0\n' \
+        > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.rc"
+      case $_cw_test_node in
+        a)
+          printf '점유\n' \
+            > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.log"
+          ;;
+        b)
+          printf '[test] Cert success.\n' \
+            > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.log"
+          ;;
+        c)
+          printf 'Container created\n' \
+            > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.log"
+          ;;
+      esac
+    done
+    return 0
+  }
+  cw_assert_no_cloudflare() { return 0; }
+  cw_cluster_assert_converged() { return 0; }
+  cw_cluster_assert_issued_namespace() { return 0; }
+  cw_assert_issued_copy() { return 0; }
+  cw_record_issued() { return 0; }
+  cw_cluster_assert_single_ssl() { return 0; }
+  cw_assert_lock_clear() { return 0; }
+  cw_record_lock() { return 0; }
+  cw_cluster_serving_fingerprint() {
+    printf 'NEW\n' > "$3"
+    printf 'NEW\n'
+  }
+  cw_cluster_record_etcd() { return 0; }
+  cw_cluster_record_apisix_all() { return 0; }
+
+  run cw_scenario_contention
+
+  [ "$status" -eq 0 ]
+  run jq -er '.leader' \
+    "$CW_E2E_RUN_DIR/scenarios/contention/result.json"
+  [ "$output" = b ]
+  run jq -er '.nodes[] | select(.node == "b") | .role' \
+    "$CW_E2E_RUN_DIR/scenarios/contention/result.json"
+  [ "$output" = leader ]
+  # shellcheck disable=SC1090
+  . "$CW_E2E_RUN_DIR/scenarios/contention/roles.env"
+  [ "$CW_E2E_CONTENTION_LEADER" = b ]
+  [ "$CW_E2E_KEEP_NODE" = c ]
+  [ "$CW_E2E_RENEW_NODE" = a ]
+}
+
+@test "keep Cycle leaves the Certificate, issued copy, and SSL resource unchanged" {
+  cw_cluster_scenario_roles_write b
+  cw_cluster_scenario_roles_load
+  cw_cluster_scenario_snapshot() { return 0; }
+  cw_cluster_scenario_fingerprint_of() { printf 'SAME\n'; }
+  cw_cluster_scenario_assert_snapshot_converged() { return 0; }
+  cw_cluster_issued_recorded_at() { printf '100\n'; }
+  cw_cluster_ssl_update_time() { printf '200\n'; }
+  cw_cluster_cycle() {
+    _cw_test_name=$2
+    mkdir -p "$CW_E2E_RUN_DIR/cycles"
+    printf '0\n' > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.rc"
+    printf 'Container created\n' \
+      > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.log"
+    return 0
+  }
+  cw_assert_no_cloudflare() { return 0; }
+  cw_assert_lock_clear() { return 0; }
+  cw_record_lock() { return 0; }
+  cw_cluster_record_etcd() { return 0; }
+  cw_cluster_record_apisix_all() { return 0; }
+
+  run cw_scenario_keep
+
+  [ "$status" -eq 0 ]
+  run jq -er '.node' "$CW_E2E_RUN_DIR/scenarios/keep/result.json"
+  [ "$output" = c ]
+  run jq -e '
+    .before_sha256 == "SAME"
+    and .after_sha256 == "SAME"
+    and .issued_recorded_at_before == 100
+    and .issued_recorded_at_after == 100
+    and .ssl_update_time_before == 200
+    and .ssl_update_time_after == 200
+    and .acme == false
+    and .ssl_write == false
+  ' "$CW_E2E_RUN_DIR/scenarios/keep/result.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "cluster renewal changes all serving fingerprints and the issued copy" {
+  cw_cluster_scenario_roles_write b
+  cw_cluster_scenario_roles_load
+  FAKE_FP=OLD
+  FAKE_RECORDED_AFTER=0
+  export FAKE_FP FAKE_RECORDED_AFTER
+  cw_cluster_scenario_snapshot() {
+    _cw_test_snap_dir=$CW_E2E_RUN_DIR/scenarios/$1
+    mkdir -p "$_cw_test_snap_dir"
+    jq -n --arg fp "$FAKE_FP" \
+      '{sni: "alpha.certwarden.test", fingerprints: [
+        {node: "1", present: true, sha256: $fp},
+        {node: "2", present: true, sha256: $fp},
+        {node: "3", present: true, sha256: $fp}
+      ]}' > "$_cw_test_snap_dir/fingerprints.json"
+  }
+  cw_cluster_issued_recorded_at() {
+    if [ "$FAKE_RECORDED_AFTER" = 1 ]; then
+      printf '101\n'
+    else
+      printf '100\n'
+    fi
+  }
+  cw_cluster_cycle() {
+    _cw_test_name=$2
+    mkdir -p "$CW_E2E_RUN_DIR/cycles"
+    printf '0\n' > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.rc"
+    printf '[test] Cert success.\nAdding TXT value: token\n' \
+      > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.log"
+    FAKE_FP=NEW
+    FAKE_RECORDED_AFTER=1
+    export FAKE_FP FAKE_RECORDED_AFTER
+    return 0
+  }
+  cw_assert_no_cloudflare() { return 0; }
+  cw_cluster_wait_fingerprint_change() { return 0; }
+  cw_cluster_assert_converged() { return 0; }
+  cw_cluster_assert_issued_namespace() { return 0; }
+  cw_assert_issued_copy() { return 0; }
+  cw_record_issued() {
+    mkdir -p "$CW_E2E_RUN_DIR/issued"
+    jq -n --arg fp "$FAKE_FP" \
+      '{fullchain_sha256: $fp, recorded_at: 101}' \
+      > "$CW_E2E_RUN_DIR/issued/1.json"
+  }
+  cw_cluster_assert_single_ssl() { return 0; }
+  cw_assert_lock_clear() { return 0; }
+  cw_record_lock() { return 0; }
+  cw_cluster_record_etcd() { return 0; }
+  cw_cluster_record_apisix_all() { return 0; }
+
+  run cw_scenario_cluster_renewal
+
+  [ "$status" -eq 0 ]
+  run jq -e '
+    .node == "a"
+    and .before_sha256 == "OLD"
+    and .after_sha256 == "NEW"
+    and .issued_fullchain_sha256 == "NEW"
+    and .issued_recorded_at_before == 100
+    and .issued_recorded_at_after == 101
+    and .dns01 == true
+    and .acme == true
+  ' "$CW_E2E_RUN_DIR/scenarios/renewal/result.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "cluster scenarios do not use fixed sleeps" {
+  for scenario in "$CERTWARDEN_ROOT"/tests/e2e/cluster/scenarios/*.sh; do
+    [ -f "$scenario" ] || continue
+    run grep -nE 'sleep [2-9][0-9]*' "$scenario"
+    [ "$status" -ne 0 ]
+  done
+}
+
+@test "contention elects one leader and records keep and renew Nodes" {
+  cw_cluster_assert_empty() { return 0; }
+  cw_assert_no_cloudflare() { return 0; }
+  cw_cluster_assert_converged() { return 0; }
+  cw_cluster_assert_issued_namespace() { return 0; }
+  cw_assert_issued_copy() { return 0; }
+  cw_record_issued() { return 0; }
+  cw_cluster_assert_single_ssl() { return 0; }
+  cw_assert_lock_clear() { return 0; }
+  cw_record_lock() { return 0; }
+  cw_cluster_record_etcd() { return 0; }
+  cw_cluster_record_apisix_all() { return 0; }
+  cw_cluster_scenario_snapshot() { return 0; }
+  cw_cluster_scenario_assert_snapshot_converged() { return 0; }
+  cw_cluster_cycle_concurrent() {
+    for _cw_test_node in a b c; do
+      mkdir -p "$CW_E2E_RUN_DIR/cycles"
+      printf '0\n' \
+        > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.rc"
+      case $_cw_test_node in
+        a) printf '점유\n' \
+          > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.log" ;;
+        b) printf '[test] Cert success.\n' \
+          > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.log" ;;
+        c) printf 'Container created\n' \
+          > "$CW_E2E_RUN_DIR/cycles/contention-$_cw_test_node.log" ;;
+      esac
+    done
+    return 0
+  }
+
+  run cw_scenario_contention
+
+  [ "$status" -eq 0 ]
+  run jq -er '.leader' \
+    "$CW_E2E_RUN_DIR/scenarios/contention/result.json"
+  [ "$output" = b ]
+  run jq -er '.nodes[] | select(.node == "a") | .role' \
+    "$CW_E2E_RUN_DIR/scenarios/contention/result.json"
+  [ "$output" = occupied ]
+  run jq -er '.nodes[] | select(.node == "c") | .role' \
+    "$CW_E2E_RUN_DIR/scenarios/contention/result.json"
+  [ "$output" = keep ]
+  # shellcheck disable=SC1090
+  . "$CW_E2E_RUN_DIR/scenarios/contention/roles.env"
+  [ "$CW_E2E_CONTENTION_LEADER" = b ]
+  [ "$CW_E2E_KEEP_NODE" = c ]
+  [ "$CW_E2E_RENEW_NODE" = a ]
+}
+
+@test "cluster renewal uses DNS-01 and replaces every serving fingerprint" {
+  cw_cluster_cycle() {
+    _cw_test_node=$1
+    _cw_test_name=$2
+    mkdir -p "$CW_E2E_RUN_DIR/cycles"
+    printf '0\n' > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.rc"
+    printf '[test] Adding TXT value: token\n[test] Cert success.\n' \
+      > "$CW_E2E_RUN_DIR/cycles/$_cw_test_name.log"
+  }
+  cw_cluster_scenario_snapshot() {
+    _cw_test_snap_dir=$CW_E2E_RUN_DIR/scenarios/$1
+    mkdir -p "$_cw_test_snap_dir"
+    case $1 in
+      */before) _cw_test_snap_fp=OLD ;;
+      *) _cw_test_snap_fp=NEW ;;
+    esac
+    jq -n --arg fp "$_cw_test_snap_fp" '
+      {sni: "alpha.certwarden.test",
+       fingerprints: [
+         {node: "1", present: true, sha256: $fp},
+         {node: "2", present: true, sha256: $fp},
+         {node: "3", present: true, sha256: $fp}
+       ]}' > "$_cw_test_snap_dir/fingerprints.json"
+  }
+  cw_cluster_wait_fingerprint_change() { return 0; }
+  cw_cluster_assert_converged() { return 0; }
+  cw_cluster_assert_issued_namespace() { return 0; }
+  cw_assert_issued_copy() { return 0; }
+  cw_cluster_assert_single_ssl() { return 0; }
+  cw_assert_lock_clear() { return 0; }
+  cw_record_lock() { return 0; }
+  cw_cluster_record_etcd() { return 0; }
+  cw_cluster_record_apisix_all() { return 0; }
+  cw_assert_no_cloudflare() { return 0; }
+  cw_cluster_issued_recorded_at() { printf '100\n'; }
+  cw_record_issued() {
+    mkdir -p "$CW_E2E_RUN_DIR/issued"
+    printf '{"fullchain_sha256":"NEW"}\n' \
+      > "$CW_E2E_RUN_DIR/issued/1.json"
+  }
+
+  run cw_scenario_cluster_renewal c
+
+  [ "$status" -eq 0 ]
+  run jq -er '.after_sha256' \
+    "$CW_E2E_RUN_DIR/scenarios/renewal/result.json"
+  [ "$output" = NEW ]
+  run jq -er '.dns01' \
+    "$CW_E2E_RUN_DIR/scenarios/renewal/result.json"
+  [ "$output" = true ]
+}
