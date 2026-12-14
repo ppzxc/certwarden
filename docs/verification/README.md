@@ -67,9 +67,11 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | Renewal | Expiry and Renewal threshold branches; no live ACME | Live `drive renewal` after issuance; serving fingerprint changes | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Keep | Non-due/no-write branches; no live ACME | Live `drive keep`; no ACME and no Admin write | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Deploy-only recovery | Issued-copy-before-deploy and recovery branches; no live ACME | Live `drive recovery`; CA/DNS stopped, ACME unavailable, APISIX converges | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
-| Process restart | Harness snapshot/preservation assertions only | Live `drive restart-process`; same containers and volumes, state survives | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
-| Volume-preserving recreate | Harness snapshot/preservation assertions only | Live `drive recreate-preserve`; new containers, same volumes and state | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
-| Volume-deleting reinitialization | Harness fresh-state assertions only | Live `drive reinit-volumes`; old volumes/state removed, new fingerprint and issuance time | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
+| Process restart | Harness snapshot/preservation assertions only | Live `drive restart-process`; same containers and volumes, state survives | Live cluster `drive cluster-restart-process`; etcd/APISIX process restart, state survives | Not proven; blocked | Not proven; manual gate |
+| Volume-preserving recreate | Harness snapshot/preservation assertions only | Live `drive recreate-preserve`; new containers, same volumes and state | Live cluster `drive cluster-recreate-preserve`; all containers replaced, volumes and state survive | Not proven; blocked | Not proven; manual gate |
+| Volume-deleting reinitialization | Harness fresh-state assertions only | Live `drive reinit-volumes`; old volumes/state removed, new fingerprint and issuance time | Live cluster `drive cluster-reinit-volumes`; empty state and fresh first issuance | Not proven; blocked | Not proven; manual gate |
+| Simultaneous full-stack restart | Not applicable | Not applicable | Live cluster `drive cluster-restart-simultaneous`; quorum, one fingerprint, clear lock | Not proven; blocked | Not proven; manual gate |
+| Dependency-ordered restart | Not applicable | Not applicable | Live cluster `drive cluster-restart-ordered`; etcd ready, APISIX, then Certwardens | Not proven; blocked | Not proven; manual gate |
 
 Cluster scenarios are owned and reported by the separate cluster harness, not
 by this single-Node skill. A single-Node pass never marks a cluster scenario as
@@ -98,3 +100,17 @@ staging remain a separate manual gate requiring those external prerequisites.
   result, and hashes of the retained evidence.
 - A successful `down/result.json` proves cleanup ran. The continued presence
   of the evidence directory and manifest proves cleanup preserved evidence.
+## Nightly/manual coverage report
+
+The unified `.github/workflows/e2e-nightly.yml` runs Bats, single-Node E2E,
+the #18-#21 cluster failure matrix, and the #23 restart matrix on a schedule
+and on `workflow_dispatch`. Every run uploads its evidence and a coverage
+report, including failed runs.
+
+`tests/e2e/coverage.sh` (or `make test-e2e-coverage`) writes `coverage.json`
+and `coverage.md`. It consumes the PR registration, #19/#20/#23
+`*.tier.json`, #20 `metadata.json`, #21 `*.meta`, and the current run
+evidence. The report separates Bats, single Node, single-host cluster
+simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
+entries are `unverified`, never `passed`; PR and nightly/manual tiers are
+listed separately with duration and timeout.

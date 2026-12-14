@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "scenario": "cluster-restart-process",
+  "script": "restart-matrix.sh",
+  "issue": 23,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 300,
+  "expected_seconds": 60,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive cluster-restart-process"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "docker compose restart etcd1 etcd2 etcd3",
+    "docker compose restart apisix1 apisix2 apisix3"
+  ],
+  "assertions": [
+    "all etcd and APISIX container IDs are unchanged",
+    "named volumes, issued copy, SSL resource, and serving fingerprint survive",
+    "etcd quorum and one shared APISIX fingerprint are restored",
+    "a keep Cycle performs no ACME call and no SSL write",
+    "the lock is clear"
+  ]
+}

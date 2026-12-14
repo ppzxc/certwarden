@@ -1,0 +1,219 @@
+name: E2E nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Coverage tier label for the report
+        required: false
+        default: nightly
+        type: choice
+        options:
+          - nightly
+          - manual
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CW_E2E_NIGHTLY_TIMEOUT_SECONDS: 5400
+  CW_E2E_RESTART_MATRIX_TIMEOUT_SECONDS: 1800
+
+jobs:
+  bats:
+    name: Bats (ACME-free branch/contract tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Test
+        id: test
+        run: make test
+
+      - name: Record Bats result
+        if: always()
+        run: |
+          jq -n --arg result "${{ job.status }}" \
+            '{result: $result, tier: "bats"}' > bats-result.json
+
+      - name: Upload Bats result
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-nightly-bats-${{ github.run_id }}-${{ github.run_attempt }}
+          path: bats-result.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  single-node:
+    name: Single Node E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Pebble Cycle issuance, renewal, keep, and restart persistence
+        run: make test-e2e
+
+      - name: Upload single-Node evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-nightly-single-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .e2e-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+  cluster-matrix:
+    name: Cluster failure and restart matrix (single-host simulation)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+
+      - name: Full #18-#21 failure matrix plus #23 restart matrix
+        id: matrix
+        run: |
+          started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          started_epoch=$(date +%s)
+          rc=0
+          make test-e2e-cluster-nightly || rc=$?
+          finished_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          finished_epoch=$(date +%s)
+          jq -n \
+            --arg command nightly \
+            --arg started_at "$started_at" \
+            --arg finished_at "$finished_at" \
+            --argjson duration_seconds "$((finished_epoch - started_epoch))" \
+            --argjson timeout_seconds "$CW_E2E_NIGHTLY_TIMEOUT_SECONDS" \
+            --argjson rc "$rc" \
+            '{command: $command, started_at: $started_at,
+              finished_at: $finished_at,
+              duration_seconds: $duration_seconds,
+              timeout_seconds: $timeout_seconds,
+              result: (if $rc == 0 then "success" else "failure" end),
+              rc: $rc}' > nightly-run-meta.json
+          exit "$rc"
+
+      - name: Upload cluster evidence
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-nightly-cluster-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .e2e-evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload cluster run metadata
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-nightly-cluster-meta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: nightly-run-meta.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  coverage:
+    name: Coverage report
+    needs:
+      - bats
+      - single-node
+      - cluster-matrix
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Bats result
+        continue-on-error: true
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: e2e-nightly-bats-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/bats
+
+      - name: Download single-Node evidence
+        continue-on-error: true
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: e2e-nightly-single-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+
+      - name: Download cluster evidence
+        continue-on-error: true
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: e2e-nightly-cluster-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+
+      - name: Download cluster run metadata
+        continue-on-error: true
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          name: e2e-nightly-cluster-meta-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/meta
+
+      - name: Generate coverage report
+        if: always()
+        run: |
+          bats_arg=
+          if [ -f artifacts/bats/bats-result.json ]; then
+            bats_arg="--bats-result artifacts/bats/bats-result.json"
+          fi
+          duration=0
+          timeout=0
+          started_at=
+          finished_at=
+          if [ -f artifacts/meta/nightly-run-meta.json ]; then
+            duration=$(jq -r '.duration_seconds // 0' \
+              artifacts/meta/nightly-run-meta.json)
+            timeout=$(jq -r '.timeout_seconds // 0' \
+              artifacts/meta/nightly-run-meta.json)
+            started_at=$(jq -r '.started_at // ""' \
+              artifacts/meta/nightly-run-meta.json)
+            finished_at=$(jq -r '.finished_at // ""' \
+              artifacts/meta/nightly-run-meta.json)
+          fi
+          sh tests/e2e/coverage.sh \
+            --evidence-root evidence \
+            --output-dir coverage \
+            --tier "${{ inputs.tier || 'nightly' }}" \
+            --duration-seconds "$duration" \
+            --timeout-seconds "$timeout" \
+            --started-at "$started_at" \
+            --finished-at "$finished_at" \
+            $bats_arg
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-nightly-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: coverage/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14

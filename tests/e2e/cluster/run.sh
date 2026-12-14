@@ -11,7 +11,7 @@ export CW_E2E_ROOT CW_E2E_DIR CW_E2E_CLUSTER_DIR
 
 usage() {
   cat << 'EOF'
-Usage: tests/e2e/cluster/run.sh [all|up|doctor|drive|scenario|collect|down]
+Usage: tests/e2e/cluster/run.sh [all|up|doctor|drive|scenario|restart-matrix|nightly|collect|down]
 
 Three-Node single-host Docker Compose simulation (not real 3-host proof).
 
@@ -25,11 +25,19 @@ Stages:
            propagation (three-apisix-propagation),
            etcd-one-member-down (PR-safe), etcd-quorum-loss,
            etcd-rolling-restart, etcd-quorum-nightly,
-           apisix-failure, ca-dns-failure, failure-recovery, all.
+           apisix-failure, ca-dns-failure, failure-recovery,
+           cluster-restart-process, cluster-recreate-preserve,
+           cluster-reinit-volumes, cluster-restart-simultaneous,
+           cluster-restart-ordered, restart-matrix, all.
            all includes the PR core plus the PR-safe one-member check;
            nightly/manual failure scenarios stay out of all.
   scenario Run an issue #20 interruption/recovery scenario by name, or all.
            Scenarios use external fault injection and keep evidence.
+  restart-matrix
+           up, doctor, drive the #23 restart matrix, collect, down.
+  nightly  up, doctor, then #18 PR core, #19 failure-recovery,
+           #20 scenario all, #21 etcd-quorum-nightly, #23
+           restart-matrix, collect, down.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.
@@ -63,6 +71,8 @@ case $command in
   doctor) cw_cmd_doctor "$@" ;;
   drive) cw_cmd_drive "$@" ;;
   scenario) cw_cmd_scenario "$@" ;;
+  restart-matrix) cw_cmd_restart_matrix "$@" ;;
+  nightly) cw_cmd_nightly "$@" ;;
   collect) cw_cmd_collect "$@" ;;
   down) cw_cmd_down "$@" ;;
   help | -h | --help)

@@ -804,28 +804,31 @@ cw_manifest_write() {
   cw_scrub_evidence || true
   _cw_manifest_result=failure
   [ "$_cw_manifest_rc" -eq 0 ] && _cw_manifest_result=success
-  _cw_manifest_cycles=$(
-    for _cw_manifest_rc_file in "$CW_E2E_RUN_DIR"/cycles/*.rc; do
-      [ -f "$_cw_manifest_rc_file" ] || continue
-      _cw_manifest_name=${_cw_manifest_rc_file##*/}
-      _cw_manifest_name=${_cw_manifest_name%.rc}
-      _cw_manifest_cycle_rc=$(cat "$_cw_manifest_rc_file")
-      jq -n --arg name "$_cw_manifest_name" \
-        --argjson rc "${_cw_manifest_cycle_rc:-0}" \
-        '{name: $name, rc: $rc}'
-    done | jq -s '.'
-  )
-  _cw_manifest_certs=$(
-    for _cw_manifest_cert_file in "$CW_E2E_RUN_DIR"/certificates/*.json; do
-      [ -f "$_cw_manifest_cert_file" ] || continue
-      cat "$_cw_manifest_cert_file"
-    done | jq -s '.'
-  )
+  # Large evidence collections must not travel through argv: a full
+  # nightly/manual matrix can exceed Linux's per-argument limit.
+  _cw_manifest_tmp=$(mktemp -d \
+    "${TMPDIR:-/tmp}/certwarden-manifest.XXXXXX") || return 1
+  : > "$_cw_manifest_tmp/cycles.json"
+  for _cw_manifest_rc_file in "$CW_E2E_RUN_DIR"/cycles/*.rc; do
+    [ -f "$_cw_manifest_rc_file" ] || continue
+    _cw_manifest_name=${_cw_manifest_rc_file##*/}
+    _cw_manifest_name=${_cw_manifest_name%.rc}
+    _cw_manifest_cycle_rc=$(cat "$_cw_manifest_rc_file")
+    jq -n --arg name "$_cw_manifest_name" \
+      --argjson rc "${_cw_manifest_cycle_rc:-0}" \
+      '{name: $name, rc: $rc}' >> "$_cw_manifest_tmp/cycles.json"
+  done
+  : > "$_cw_manifest_tmp/certificates.json"
+  for _cw_manifest_cert_file in "$CW_E2E_RUN_DIR"/certificates/*.json; do
+    [ -f "$_cw_manifest_cert_file" ] || continue
+    cat "$_cw_manifest_cert_file" >> "$_cw_manifest_tmp/certificates.json"
+  done
   _cw_manifest_doctor_rc=null
   if [ -f "$CW_E2E_RUN_DIR/doctor/doctor.rc" ]; then
     _cw_manifest_doctor_rc=$(cat "$CW_E2E_RUN_DIR/doctor/doctor.rc")
   fi
-  _cw_manifest_files=$(
+  : > "$_cw_manifest_tmp/files.json"
+  (
     cd "$CW_E2E_RUN_DIR" && find . -type f \
       ! -name manifest.json ! -name manifest.json.tmp \
       ! -path './state/tmp/*' | sort |
@@ -834,8 +837,8 @@ cw_manifest_write() {
         jq -n --arg path "${_cw_manifest_file#./}" \
           --arg sha256 "$_cw_manifest_sum" \
           '{path: $path, sha256: $sha256}'
-      done | jq -s '.'
-  )
+      done
+  ) >> "$_cw_manifest_tmp/files.json"
   _cw_manifest_ports=$(jq -n \
     --arg pebble "$CW_E2E_PEBBLE_PORT" \
     --arg pebble_mgmt "$CW_E2E_PEBBLE_MGMT_PORT" \
@@ -851,6 +854,7 @@ cw_manifest_write() {
       _cw_manifest_extra='{}'
   fi
   [ -n "$_cw_manifest_extra" ] || _cw_manifest_extra='{}'
+  _cw_manifest_jq_rc=0
   jq -n \
     --arg topology "${CW_E2E_TOPOLOGY:-single-node-bridge}" \
     --argjson simulation "${CW_E2E_SIMULATION:-true}" \
@@ -863,10 +867,10 @@ cw_manifest_write() {
     --arg created_at "${CW_E2E_CREATED_AT:-}" \
     --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --argjson owned "${CW_E2E_OWNED:-0}" \
-    --argjson cycles "${_cw_manifest_cycles:-[]}" \
-    --argjson certificates "${_cw_manifest_certs:-[]}" \
+    --slurpfile cycles "$_cw_manifest_tmp/cycles.json" \
+    --slurpfile certificates "$_cw_manifest_tmp/certificates.json" \
     --argjson doctor_rc "$_cw_manifest_doctor_rc" \
-    --argjson files "${_cw_manifest_files:-[]}" \
+    --slurpfile files "$_cw_manifest_tmp/files.json" \
     --argjson ports "$_cw_manifest_ports" \
     '{
       run_id: $run_id,
@@ -884,7 +888,9 @@ cw_manifest_write() {
       certificates: $certificates,
       doctor: {rc: $doctor_rc},
       files: $files
-    } + $extra' > "$CW_E2E_RUN_DIR/manifest.json.tmp"
+    } + $extra' > "$CW_E2E_RUN_DIR/manifest.json.tmp" || _cw_manifest_jq_rc=$?
+  rm -rf "$_cw_manifest_tmp"
+  [ "$_cw_manifest_jq_rc" -eq 0 ] || return "$_cw_manifest_jq_rc"
   mv "$CW_E2E_RUN_DIR/manifest.json.tmp" "$CW_E2E_RUN_DIR/manifest.json"
 }
 
@@ -1799,7 +1805,7 @@ cw_all_exit() {
   if [ "$_cw_all_status" -ne 0 ]; then
     cw_compose logs --no-color 2> /dev/null || true
   fi
-  cw_manifest_write "$_cw_all_status" all || true
+  cw_manifest_write "$_cw_all_status" "${CW_E2E_ALL_COMMAND:-all}" || true
   exit "$_cw_all_status"
 }
 

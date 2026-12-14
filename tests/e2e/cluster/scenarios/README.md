@@ -179,3 +179,35 @@ Admin write counts immediately after restore, before the recovery Cycle, so an
 unchanged `recorded_at`, `update_time`, certificate fingerprint, and Admin
 write count proves the failed Cycle wrote nothing. The recovery Cycle must
 then renew, converge all three APISIXes, and clear the lock.
+## Restart matrix (#23)
+
+`restart-matrix.sh` is the shared implementation module for the #23 cluster
+restart matrix. It is sourced by `cluster/harness.sh`; the per-scenario
+`*.tier.json` files name it with `script: restart-matrix.sh` because the
+scenarios are `drive` entrypoints, not standalone `scenario` scripts.
+
+| Scenario | Entry point | Lifecycle distinction |
+| --- | --- | --- |
+| `cluster-restart-process` | `run.sh drive cluster-restart-process` | `docker compose restart`; same container IDs and volumes |
+| `cluster-recreate-preserve` | `run.sh drive cluster-recreate-preserve` | `--force-recreate`; new container IDs, same volumes and state |
+| `cluster-restart-simultaneous` | `run.sh drive cluster-restart-simultaneous` | Full stack stopped then started together |
+| `cluster-restart-ordered` | `run.sh drive cluster-restart-ordered` | etcd quorum, then APISIX, then Certwarden Cycles |
+| `cluster-reinit-volumes` | `run.sh drive cluster-reinit-volumes` | `down -v`, empty state, fresh first issuance |
+| `restart-matrix` | `run.sh drive restart-matrix` | All five in order, reinitialization last |
+
+All five are nightly/manual, single-host simulations. The volume-preserving
+scenarios require the issued copy, SSL resource, serving fingerprint, and
+`recorded_at` to survive and then run keep Cycles that must not call ACME or
+write the SSL resource. `cluster-reinit-volumes` requires the old containers,
+volumes, SSL resource, and issued copy to be gone before a fresh first
+issuance with a new fingerprint and a strictly greater `recorded_at`.
+
+Evidence is under `scenarios/<name>/`: `result.json` (duration, timeout,
+result, simulation label), `before/` and `after/snapshot.json` (serving
+fingerprint, issued metadata, per-APISIX SSL metadata, container IDs,
+volumes, lock), keep-Cycle state, Compose lifecycle logs, and events in
+`scenarios/events.jsonl`. Private keys are never written.
+
+`pr-registration.json` records the #18 PR `drive all` registration (#16
+issuance/contexts/propagation plus #18 contention/keep/renewal) so coverage
+does not have to infer PR scenarios from shell text.

@@ -1,0 +1,167 @@
+#!/usr/bin/env bats
+
+bats_require_minimum_version 1.5.0
+
+setup() {
+  CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
+  export CERTWARDEN_ROOT
+  COVERAGE=$CERTWARDEN_ROOT/tests/e2e/coverage.sh
+  EVIDENCE=$BATS_TEST_TMPDIR/evidence
+  CLUSTER_RUN=$EVIDENCE/cluster-test
+  SINGLE_RUN=$EVIDENCE/single-test
+  OUT=$BATS_TEST_TMPDIR/coverage
+  mkdir -p "$CLUSTER_RUN/features" "$CLUSTER_RUN/scenarios" \
+    "$SINGLE_RUN/features" "$OUT"
+}
+
+write_feature() {
+  _run=$1
+  _name=$2
+  _result=$3
+  jq -n --arg name "$_name" --arg result "$_result" \
+    '{name: $name, result: $result,
+      rc: (if $result == "success" then 0 else 1 end),
+      started_at: "2026-01-01T00:00:00Z",
+      finished_at: "2026-01-01T00:01:00Z"}' \
+    > "$_run/features/$_name.json"
+}
+
+write_scenario_result() {
+  _run=$1
+  _name=$2
+  _result=$3
+  mkdir -p "$_run/scenarios/$_name"
+  jq -n --arg name "$_name" --arg result "$_result" \
+    --argjson duration "${4:-12}" --argjson timeout "${5:-180}" \
+    '{name: $name, result: $result, duration_seconds: $duration,
+      timeout_seconds: $timeout}' \
+    > "$_run/scenarios/$_name/result.json"
+}
+
+@test "coverage marks executed PR and nightly scenarios and leaves the rest unverified" {
+  write_feature "$CLUSTER_RUN" contention success
+  write_feature "$CLUSTER_RUN" etcd-one-member-down success
+  write_scenario_result "$CLUSTER_RUN" apisix-failure success 30 300
+  write_scenario_result "$CLUSTER_RUN" sigterm-active-cycle success 20 180
+  write_feature "$CLUSTER_RUN" cluster-restart-process success
+  write_feature "$SINGLE_RUN" issuance success
+  printf 'success\n' > "$BATS_TEST_TMPDIR/bats-result"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --tier nightly \
+    --timeout-seconds 3600 \
+    --duration-seconds 123
+  [ "$status" -eq 0 ]
+  [ -f "$OUT/coverage.json" ]
+  [ -f "$OUT/coverage.md" ]
+
+  run jq -e '
+    .schema == 1
+    and .workflow.tier == "nightly"
+    and .workflow.timeout_seconds == 3600
+    and .workflow.duration_seconds == 123
+    and .tiers.bats.result == "passed"
+    and .tiers.real_3_host.result == "unverified"
+    and .tiers.cloudflare_le_staging.result == "unverified"
+    and (.scenarios[] | select(.name == "contention")
+      | .result == "passed" and .tier == "pr"
+        and .layer == "single-host-cluster-simulation")
+    and (.scenarios[] | select(.name == "apisix-failure")
+      | .result == "passed" and .tier == "nightly"
+        and .duration_seconds == 30 and .timeout_seconds == 300)
+    and (.scenarios[] | select(.name == "sigterm-active-cycle")
+      | .result == "passed" and .issue == 20)
+    and (.scenarios[] | select(.name == "cluster-restart-process")
+      | .result == "passed" and .issue == 23)
+    and (.scenarios[] | select(.name == "etcd-quorum-loss")
+      | .result == "unverified")
+    and (.scenarios[] | select(.name == "issuance")
+      | .result == "passed" and .layer == "single-node")
+    and (.scenarios[] | select(.name == "renewal")
+      | .result == "unverified" and .layer == "single-node")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q 'Real 3-host' "$OUT/coverage.md"
+  grep -q 'unverified' "$OUT/coverage.md"
+  ! grep -Eq 'Real 3-host[^|]*\|[^|]*passed' "$OUT/coverage.md"
+}
+
+@test "coverage reports an executed failure as failed, never passed" {
+  write_feature "$CLUSTER_RUN" contention failure
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    (.scenarios[] | select(.name == "contention") | .result == "failed")
+    and (.scenarios[] | select(.name == "keep") | .result == "unverified")
+    and .tiers.single_host_cluster_simulation.result == "failed"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage with no evidence marks every tier and scenario unverified" {
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .tiers.bats.result == "unverified"
+    and .tiers.single_node.result == "unverified"
+    and .tiers.single_host_cluster_simulation.result == "unverified"
+    and .tiers.real_3_host.result == "unverified"
+    and .tiers.cloudflare_le_staging.result == "unverified"
+    and (.scenarios | length) > 0
+    and all(.scenarios[]; .result == "unverified")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage consumes all metadata formats and both execution tiers" {
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    ([.scenarios[] | select(.issue == 19)] | length) == 2
+    and ([.scenarios[] | select(.issue == 20)] | length) == 5
+    and ([.scenarios[] | select(.issue == 21)] | length) == 3
+    and ([.scenarios[] | select(.issue == 23)] | length) >= 5
+    and ([.scenarios[] | select(.tier == "pr")] | length) >= 6
+    and ([.scenarios[] | select(.tier == "nightly")] | length) >= 10
+    and (.scenarios[] | select(.name == "etcd-one-member-down")
+      | .tier == "pr" and .issue == 21)
+    and (.scenarios[] | select(.name == "post-apisix-pre-lock-release")
+      | .tier == "manual" and .timeout_seconds == 240)
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+@test "coverage falls back to feature evidence when scenario result has no result field" {
+  write_feature "$CLUSTER_RUN" contention success
+  mkdir -p "$CLUSTER_RUN/scenarios/contention"
+  printf '{"leader":"a","nodes":[]}\n' \
+    > "$CLUSTER_RUN/scenarios/contention/result.json"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .scenarios[] | select(.name == "contention")
+    | .result == "passed" and .evidence == "features/contention.json"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}

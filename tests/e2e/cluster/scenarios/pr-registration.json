@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "issue": 18,
+  "parent": 14,
+  "tier": "pr",
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoint": "sh tests/e2e/cluster/run.sh drive all",
+  "description": "PR cluster core registration: the scenarios run by drive all. Contention starts on empty state and is also the cluster first-issuance proof (#16/#18); keep, contexts, renewal, propagation, and the #21 one-member check follow.",
+  "scenarios": [
+    {
+      "name": "contention",
+      "issue": 18,
+      "drive": "contention",
+      "description": "On empty state, three simultaneous Cycles elect one ACME leader; this is also the cluster first-issuance proof. Non-leaders finish 0 and the lock clears."
+    },
+    {
+      "name": "keep",
+      "issue": 18,
+      "drive": "keep",
+      "description": "A different Node with a valid Certificate performs no ACME call and no SSL write."
+    },
+    {
+      "name": "contexts",
+      "issue": 16,
+      "drive": "contexts",
+      "description": "All three independent Certwarden contexts converge on the shared issued copy and SSL resource."
+    },
+    {
+      "name": "renewal",
+      "issue": 18,
+      "drive": "renewal",
+      "description": "A third Node renews through DNS-01 and all APISIXes replace the old fingerprint."
+    },
+    {
+      "name": "propagation",
+      "issue": 16,
+      "drive": "propagation",
+      "description": "One issued Certificate and one SSL resource are served identically by all three APISIXes."
+    }
+  ]
+}
