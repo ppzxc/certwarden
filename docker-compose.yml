@@ -4,11 +4,27 @@ name: certwarden-node
 # Do not copy this file to imitate three Nodes on one host.
 # Copy conf/certwarden.env.example to the untracked .env and fill secrets.
 # This operational template is separate from tests/e2e/compose.yml.
+#
+# Start the long-running services: docker compose up -d
+# Run one Cycle from host cron or a systemd timer:
+#   docker compose run --rm certwarden
+# The cycle profile keeps the one-shot Certwarden out of `up -d`.
 
 services:
   etcd:
     image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
     network_mode: host
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - etcdctl
+        - --endpoints=http://127.0.0.1:2379
+        - endpoint
+        - health
+      interval: 5s
+      timeout: 3s
+      retries: 12
     command:
       - /usr/local/bin/etcd
       - --name=default
@@ -26,6 +42,19 @@ services:
   apisix:
     image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
     network_mode: host
+    restart: unless-stopped
+    depends_on:
+      etcd:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - </dev/tcp/127.0.0.1/9180
+      interval: 5s
+      timeout: 3s
+      retries: 12
     configs:
       - source: apisix-config
         target: /usr/local/apisix/conf/config.yaml
@@ -36,6 +65,13 @@ services:
       dockerfile: Dockerfile
     image: certwarden:node
     network_mode: host
+    profiles:
+      - cycle
+    depends_on:
+      etcd:
+        condition: service_healthy
+      apisix:
+        condition: service_healthy
     entrypoint:
       - /usr/local/bin/certwarden
     command:
@@ -55,7 +91,7 @@ services:
       ETCD_ENDPOINTS: "${ETCD_ENDPOINTS:-http://127.0.0.1:2379}"
       ETCD_LOCK_KEY: "${ETCD_LOCK_KEY:-/locks/certwarden}"
       APISIX_ADMIN_URL: "${APISIX_ADMIN_URL:-http://127.0.0.1:9180/apisix/admin/ssls/1}"
-      APISIX_ADMIN_KEY: "${APISIX_ADMIN_KEY:-}"
+      APISIX_ADMIN_KEY: "${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY in .env}"
       APISIX_ADMIN_TIMEOUT_SECONDS: "${APISIX_ADMIN_TIMEOUT_SECONDS:-10}"
       APISIX_SNIS: "${APISIX_SNIS:-}"
     volumes:
@@ -80,7 +116,7 @@ configs:
           admin_key_required: true
           admin_key:
             - name: admin
-              key: "${APISIX_ADMIN_KEY:-}"
+              key: "${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY in .env}"
               role: admin
           allow_admin:
             - 127.0.0.0/24

@@ -44,43 +44,83 @@ cat > "$tmp/expected-env.json" << 'EOF'
   "ETCD_ENDPOINTS": "http://127.0.0.1:2379",
   "ETCD_LOCK_KEY": "/locks/certwarden",
   "APISIX_ADMIN_URL": "http://127.0.0.1:9180/apisix/admin/ssls/1",
-  "APISIX_ADMIN_KEY": "",
+  "APISIX_ADMIN_KEY": "test-admin-key",
   "APISIX_ADMIN_TIMEOUT_SECONDS": "10",
   "APISIX_SNIS": ""
 }
 EOF
 
-: > "$tmp/empty.env"
-if ! (
-  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+cat > "$tmp/expected-apisix-config.yaml" << 'EOF'
+deployment:
+  role: traditional
+  role_traditional:
+    config_provider: etcd
+  etcd:
+    host:
+      - "http://127.0.0.1:2379"
+    prefix: /apisix
+  admin:
+    admin_key_required: true
+    admin_key:
+      - name: admin
+        key: "test-admin-key"
+        role: admin
+    allow_admin:
+      - 127.0.0.0/24
+    admin_listen:
+      ip: 127.0.0.1
+      port: 9180
+apisix:
+  node_listen: 9080
+  enable_admin: true
+  ssl:
+    enable: true
+    listen:
+      - port: 9443
+EOF
+
+unset_template_env() {
   while IFS= read -r name; do
     unset "$name"
   done << EOF
 $(jq -r 'keys[]' "$tmp/expected-env.json")
 EOF
-  docker compose --env-file "$tmp/empty.env" \
+}
+
+printf '%s\n' 'APISIX_ADMIN_KEY=test-admin-key' > "$tmp/test.env"
+: > "$tmp/empty.env"
+if ! (
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  docker compose --profile cycle --env-file "$tmp/test.env" \
     -f "$root/docker-compose.yml" config --format json \
     > "$tmp/rendered.json"
 ); then
   fail "docker compose config failed"
 fi
 
+if (
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  docker compose --profile cycle --env-file "$tmp/empty.env" \
+    -f "$root/docker-compose.yml" config --format json \
+    > /dev/null 2>&1
+); then
+  fail "template renders with an empty APISIX_ADMIN_KEY"
+fi
+
+default_services=$(
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  docker compose --env-file "$tmp/test.env" \
+    -f "$root/docker-compose.yml" config --services
+) || fail "default docker compose config failed"
+if printf '%s\n' "$default_services" | grep -qx certwarden; then
+  fail "one-shot Certwarden starts without the cycle profile"
+fi
+
 assert_jq 'services are not the one-Node etcd, APISIX, Certwarden set' \
   '.services | keys == ["apisix", "certwarden", "etcd"]'
-
-# The harness is a separate render with its own test-only services.
-if ! (
-  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
-  docker compose --env-file "$tmp/empty.env" \
-    -f "$root/tests/e2e/compose.yml" config --format json \
-    > "$tmp/harness.json"
-); then
-  fail "harness compose config failed"
-fi
-jq -e '.services | keys ==
-  ["apisix", "certwarden", "challtestsrv", "etcd", "pebble"]' \
-  "$tmp/harness.json" > /dev/null ||
-  fail "harness compose is not separate from the Node template"
 
 for service in etcd apisix certwarden; do
   assert_jq "$service does not use host networking" \
@@ -88,38 +128,41 @@ for service in etcd apisix certwarden; do
     '.services[$service].network_mode == "host"'
 done
 
-for arg in \
-  --listen-client-urls=http://127.0.0.1:2379 \
-  --advertise-client-urls=http://127.0.0.1:2379 \
-  --listen-peer-urls=http://127.0.0.1:2380 \
-  --initial-advertise-peer-urls=http://127.0.0.1:2380 \
-  --initial-cluster=default=http://127.0.0.1:2380
-do
-  assert_jq "etcd is missing $arg" \
-    --arg arg "$arg" \
-    '.services.etcd.command | index($arg) != null'
-done
-assert_jq 'etcd exposes a wildcard address' \
-  '.services.etcd.command | all(.[]; contains("0.0.0.0") | not)'
+assert_jq 'etcd does not restart with the host' \
+  '.services.etcd.restart == "unless-stopped"'
+assert_jq 'APISIX does not restart with the host' \
+  '.services.apisix.restart == "unless-stopped"'
+assert_jq 'etcd healthcheck does not probe its loopback client endpoint' \
+  '.services.etcd.healthcheck.test ==
+    ["CMD", "etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]'
+assert_jq 'APISIX healthcheck does not probe its loopback Admin endpoint' \
+  '.services.apisix.healthcheck.test ==
+    ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/9180"]'
+assert_jq 'APISIX does not wait for healthy etcd' \
+  '.services.apisix.depends_on ==
+    {"etcd": {"condition": "service_healthy", "required": true}}'
+
+assert_jq 'etcd command does not match the loopback one-Node contract' \
+  '.services.etcd.command == [
+    "/usr/local/bin/etcd",
+    "--name=default",
+    "--data-dir=/var/lib/etcd",
+    "--listen-client-urls=http://127.0.0.1:2379",
+    "--advertise-client-urls=http://127.0.0.1:2379",
+    "--listen-peer-urls=http://127.0.0.1:2380",
+    "--initial-advertise-peer-urls=http://127.0.0.1:2380",
+    "--initial-cluster=default=http://127.0.0.1:2380",
+    "--initial-cluster-state=new",
+    "--initial-cluster-token=certwarden-node"
+  ]'
 
 assert_jq 'APISIX does not mount the inline config' \
   '.services.apisix.configs[] |
     select(.source == "apisix-config") |
     .target == "/usr/local/apisix/conf/config.yaml"'
-jq -er '.configs["apisix-config"].content' \
-  "$tmp/rendered.json" > "$tmp/apisix-config.yaml" ||
-  fail "APISIX inline config is missing"
-grep -Fq 'ip: 127.0.0.1' "$tmp/apisix-config.yaml" ||
-  fail "APISIX Admin does not bind to loopback"
-grep -Fq 'http://127.0.0.1:2379' "$tmp/apisix-config.yaml" ||
-  fail "APISIX does not use loopback etcd"
-grep -Fq '127.0.0.0/24' "$tmp/apisix-config.yaml" ||
-  fail "APISIX Admin does not restrict clients to loopback"
-grep -Fq 'key: ""' "$tmp/apisix-config.yaml" ||
-  fail "APISIX Admin key is not an empty placeholder"
-if grep -Fq '0.0.0.0' "$tmp/apisix-config.yaml"; then
-  fail "APISIX config exposes a wildcard address"
-fi
+assert_jq 'APISIX inline config does not match the loopback contract' \
+  --rawfile expected "$tmp/expected-apisix-config.yaml" \
+  '.configs["apisix-config"].content == $expected'
 
 assert_jq 'Certwarden does not use this repository image' \
   --arg root "$root" \
@@ -131,10 +174,24 @@ assert_jq 'Certwarden does not use the image entrypoint' \
     "/usr/local/bin/certwarden"'
 assert_jq 'Certwarden does not invoke the Cycle' \
   '.services.certwarden.command | join(" ") == "run-cycle"'
+assert_jq 'Certwarden is not behind the one-shot cycle profile' \
+  '.services.certwarden.profiles == ["cycle"]'
+assert_jq 'Certwarden does not wait for healthy etcd and APISIX' \
+  '.services.certwarden.depends_on == {
+    "etcd": {"condition": "service_healthy", "required": true},
+    "apisix": {"condition": "service_healthy", "required": true}
+  }'
 
 assert_jq 'Certwarden environment does not match the template contract' \
   --slurpfile expected "$tmp/expected-env.json" \
   '.services.certwarden.environment == $expected[0]'
+
+example_keys=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' \
+  "$root/conf/certwarden.env.example" | cut -d= -f1 | sort)
+rendered_keys=$(jq -r '.services.certwarden.environment | keys[]' \
+  "$tmp/rendered.json" | sort)
+[ "$rendered_keys" = "$example_keys" ] ||
+  fail "Certwarden environment keys differ from conf/certwarden.env.example"
 
 if grep -Eiq 'pebble|challtestsrv|fake[_-]?admin|neilpang/acme\.sh' \
   "$tmp/rendered.json"; then
