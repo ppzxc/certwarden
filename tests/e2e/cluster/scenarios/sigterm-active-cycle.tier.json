@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "scenario": "sigterm-active-cycle",
+  "issue": 20,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh scenario sigterm-active-cycle"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "test-only Admin proxy blocks GET",
+    "docker kill --signal=TERM on the active Cycle",
+    "release the proxy after the signal"
+  ],
+  "assertions": [
+    "the active Cycle exits 143",
+    "the lock key and lease are released",
+    "a different Node's next Cycle proceeds and all APISIXes converge",
+    "kill timestamps, per-Node logs/rc, lock and serving evidence are recorded"
+  ]
+}

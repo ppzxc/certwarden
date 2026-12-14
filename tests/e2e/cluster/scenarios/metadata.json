@@ -1,0 +1,64 @@
+{
+  "issue": 20,
+  "parent": 14,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "description": "Certwarden Cycle interruption and cross-Node deploy-only recovery scenarios. Single-host Docker Compose simulation; not real three-host proof.",
+  "scenarios": [
+    {
+      "name": "sigterm-active-cycle",
+      "script": "sigterm-active-cycle.sh",
+      "tier": "nightly",
+      "pr": false,
+      "timing_sensitive": false,
+      "timeout_seconds": 180,
+      "expected_seconds": 45,
+      "faults": ["sigterm", "admin-proxy-block-get"],
+      "description": "SIGTERM to an active Cycle exits 143, releases the lock, and lets another Node proceed."
+    },
+    {
+      "name": "sigkill-lock-lease",
+      "script": "sigkill-lock-lease.sh",
+      "tier": "nightly",
+      "pr": false,
+      "timing_sensitive": false,
+      "timeout_seconds": 180,
+      "expected_seconds": 45,
+      "faults": ["sigkill", "admin-proxy-block-get"],
+      "description": "SIGKILL after lock acquisition leaves the lease and marker; another Node stays non-leader until the lease is revoked."
+    },
+    {
+      "name": "cross-node-deploy-recovery",
+      "script": "cross-node-deploy-recovery.sh",
+      "tier": "nightly",
+      "pr": false,
+      "timing_sensitive": false,
+      "timeout_seconds": 300,
+      "expected_seconds": 90,
+      "faults": ["admin-proxy-block-put", "sigterm", "ca-dns-pause"],
+      "description": "An externally blocked Admin PUT leaves an issued copy; a different Node performs deploy-only recovery with ACME paused."
+    },
+    {
+      "name": "pre-issued-failure",
+      "script": "pre-issued-failure.sh",
+      "tier": "nightly",
+      "pr": false,
+      "timing_sensitive": false,
+      "timeout_seconds": 300,
+      "expected_seconds": 120,
+      "faults": ["ca-pause"],
+      "description": "A paused CA before the issued-copy write leaves the existing SSL resource and issued copy unchanged."
+    },
+    {
+      "name": "post-apisix-pre-lock-release",
+      "script": "post-apisix-pre-lock-release.sh",
+      "tier": "manual",
+      "pr": false,
+      "timing_sensitive": true,
+      "timeout_seconds": 240,
+      "expected_seconds": 90,
+      "faults": ["admin-proxy-hold-response", "sigkill"],
+      "description": "A controlled Admin proxy holds the PUT response after APISIX applied it; the Cycle is killed before lock release and a different Node converges without duplicate issuance."
+    }
+  ]
+}

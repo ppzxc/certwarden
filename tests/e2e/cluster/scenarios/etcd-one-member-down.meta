@@ -1,0 +1,6 @@
+name=etcd-one-member-down
+tier=pr
+manual=true
+drive=etcd-one-member-down
+topology=single-host-3-node-simulation
+description=One etcd member stopped; quorum 2 remains, a write-required Cycle succeeds, and all APISIXes keep serving.

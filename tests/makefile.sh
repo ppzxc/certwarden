@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 cp Makefile "$tmp/Makefile" 2> /dev/null || fail "Makefile is missing"
 
 make -C "$tmp" help > "$tmp/help.out" 2>&1 || fail "make help failed"
-for target in help lint test test-image test-e2e ci clean; do
+for target in help lint test test-image test-e2e test-e2e-cluster ci clean; do
   grep -q "make $target" "$tmp/help.out" ||
     fail "make help does not document make $target"
 done
@@ -53,10 +53,13 @@ for script in \
   scripts/lint.sh \
   tests/skeleton.sh \
   tests/node_template.sh \
+  tests/cluster_topology.sh \
+  tests/cluster_scenarios.sh \
   tests/etcd_checksum_gate.sh \
   tests/makefile.sh \
   tests/image_pin.sh \
   tests/e2e/run.sh \
+  tests/e2e/cluster/run.sh \
   .cache/bats-core/bin/bats
 do
   cw_make_stub "$script"
@@ -81,6 +84,8 @@ chmod +x "$tmp/bin/git"
 
 test_sequence='skeleton.sh
 node_template.sh
+cluster_topology.sh
+cluster_scenarios.sh
 etcd_checksum_gate.sh
 makefile.sh
 bats tests/*.bats'
@@ -93,7 +98,7 @@ diff -u "$tmp/test.expected" "$MAKEFILE_TEST_LOG" > "$tmp/test.diff" ||
 
 : > "$MAKEFILE_TEST_LOG"
 printf '%s\n' 'lint.sh' "$test_sequence" 'image_pin.sh' 'run.sh' \
-  > "$tmp/ci.expected"
+  'run.sh' > "$tmp/ci.expected"
 make -C "$tmp" ci > "$tmp/ci.out" 2>&1 || fail "make ci failed"
 diff -u "$tmp/ci.expected" "$MAKEFILE_TEST_LOG" > "$tmp/ci.diff" ||
   fail "make ci ran an unexpected command sequence"
