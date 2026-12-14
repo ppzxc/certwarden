@@ -86,4 +86,8 @@ sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
 
-See `cluster/README.md` for topology, ports, and evidence details.
+`drive all` runs concurrent contention, a different-Node keep, context
+Cycles, DNS-01 renewal from a third Node, and final propagation. Scenario
+modules under `cluster/scenarios/` record per-Node rc/log roles, before/after
+fingerprints, issued metadata, and lock state. See `cluster/README.md` for
+topology, ports, and evidence details.
