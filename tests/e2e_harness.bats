@@ -269,6 +269,33 @@ EOF
   [ ! -s "$DOCKER_STUB_LOG" ]
 }
 
+@test "up --new does not inherit ports or prefix from prior run state" {
+  mkdir -p "$CW_E2E_RUN_DIR/state"
+  cat > "$CW_E2E_RUN_DIR/state/env" << 'EOF'
+CW_E2E_RUN_ID='old-run'
+CW_E2E_PROJECT='certwarden-e2e-old-run'
+CW_E2E_OWNED='0'
+CW_E2E_STARTED='0'
+CW_E2E_TMP='/tmp/old-run'
+CW_E2E_PEBBLE_PORT='34567'
+CW_E2E_RUN_PREFIX='cluster-'
+CW_E2E_TOPOLOGY='single-host-3-node-simulation'
+EOF
+  cw_up_start() {
+    printf '%s|%s\n' "$CW_E2E_PEBBLE_PORT" \
+      "${CW_E2E_RUN_PREFIX:-unset}" > "$BATS_TEST_TMPDIR/up-env"
+    return 0
+  }
+
+  run cw_cmd_up --new
+
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/up-env")" = '24000|unset' ]
+  case $CW_E2E_RUN_ID in
+    cluster-*) return 1 ;;
+  esac
+}
+
 @test "up --new refuses to replace an active run" {
   CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/active-run
   CW_E2E_RUN_ID=active-run

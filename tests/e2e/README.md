@@ -69,3 +69,21 @@ metadata, so neither the APISIX key nor the issued-copy key is stored.
 
 CI uploads `.e2e-evidence/` with `if: always()`, so failed runs keep the same
 evidence as successful runs.
+
+## Three-Node cluster
+
+`tests/e2e/cluster/` is a separate test-only three-Node topology on one Docker
+host: three etcd members, three APISIX instances sharing `/apisix`, and three
+independent Certwarden contexts. It reuses this harness's staging, evidence,
+and redaction primitives. It is explicitly a single-host simulation, not a
+real three-host deployment; the root `docker-compose.yml` remains one Node.
+
+```sh
+sh tests/e2e/cluster/run.sh up
+sh tests/e2e/cluster/run.sh doctor
+sh tests/e2e/cluster/run.sh drive all
+sh tests/e2e/cluster/run.sh collect
+sh tests/e2e/cluster/run.sh down
+```
+
+See `cluster/README.md` for topology, ports, and evidence details.

@@ -58,6 +58,22 @@ cw_state_index_clear() {
   rm -f "$CW_E2E_STATE_DIR/current"
 }
 
+cw_env_snapshot() {
+  # bash prints `declare -x`; POSIX sh prints `export`. Normalize so the
+  # snapshot can be sourced from a function without creating locals.
+  export -p | sed 's/^declare -x /export /' > "$1"
+}
+
+cw_env_restore() {
+  _cw_env_restore_file=$1
+  for _cw_env_restore_name in $(env |
+    sed -n 's/^\(CW_E2E_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$_cw_env_restore_name"
+  done
+  # shellcheck disable=SC1090
+  . "$_cw_env_restore_file"
+}
+
 cw_run_path() {
   if [ -n "${CW_E2E_RUN_DIR:-}" ]; then
     printf '%s\n' "$CW_E2E_RUN_DIR"
@@ -75,8 +91,9 @@ cw_run_path() {
       return 0
     fi
   fi
-  if [ -f "$CW_E2E_EVIDENCE_ROOT/current" ]; then
-    IFS= read -r _cw_current < "$CW_E2E_EVIDENCE_ROOT/current" || true
+  _cw_run_pointer=${CW_E2E_RUN_POINTER:-$CW_E2E_EVIDENCE_ROOT/current}
+  if [ -f "$_cw_run_pointer" ]; then
+    IFS= read -r _cw_current < "$_cw_run_pointer" || true
     if [ -n "${_cw_current:-}" ]; then
       printf '%s\n' "$_cw_current"
       return 0
@@ -106,6 +123,14 @@ cw_state_write() {
       "$(cw_sh_quote "$CW_E2E_APISIX_ADMIN_PORT")"
     printf 'CW_E2E_APISIX_SSL_PORT=%s\n' \
       "$(cw_sh_quote "$CW_E2E_APISIX_SSL_PORT")"
+    printf 'CW_E2E_RUN_PREFIX=%s\n' "$(cw_sh_quote "${CW_E2E_RUN_PREFIX:-}")"
+    printf 'CW_E2E_TOPOLOGY=%s\n' \
+      "$(cw_sh_quote "${CW_E2E_TOPOLOGY:-single-node-bridge}")"
+    printf 'CW_E2E_SIMULATION=%s\n' \
+      "$(cw_sh_quote "${CW_E2E_SIMULATION:-true}")"
+    if command -v cw_state_write_extra > /dev/null 2>&1; then
+      cw_state_write_extra
+    fi
   } > "$CW_E2E_RUN_DIR/state/env.tmp"
   mv "$CW_E2E_RUN_DIR/state/env.tmp" "$CW_E2E_RUN_DIR/state/env"
   if [ -n "${CW_E2E_RUN_ID:-}" ] && [ -n "${CW_E2E_PROJECT:-}" ]; then
@@ -120,12 +145,16 @@ cw_state_load() {
   . "$_cw_state_file"
   cw_e2e_defaults
   export CW_E2E_RUN_ID CW_E2E_PROJECT CW_E2E_OWNED CW_E2E_STARTED CW_E2E_TMP
+  export CW_E2E_RUN_PREFIX CW_E2E_TOPOLOGY CW_E2E_SIMULATION
+  if command -v cw_state_load_extra > /dev/null 2>&1; then
+    cw_state_load_extra
+  fi
   return 0
 }
 
 cw_run_new() {
   cw_e2e_defaults
-  CW_E2E_RUN_ID=${CW_E2E_RUN_ID:-$(date -u +%Y%m%dt%H%M%Sz)-$$}
+  CW_E2E_RUN_ID=${CW_E2E_RUN_ID:-${CW_E2E_RUN_PREFIX:-}$(date -u +%Y%m%dt%H%M%Sz)-$$}
   CW_E2E_RUN_DIR=${CW_E2E_RUN_DIR:-$CW_E2E_EVIDENCE_ROOT/$CW_E2E_RUN_ID}
   CW_E2E_PROJECT=${CW_E2E_PROJECT:-certwarden-e2e-$CW_E2E_RUN_ID}
   CW_E2E_PROJECT=$(printf '%s' "$CW_E2E_PROJECT" |
@@ -152,8 +181,9 @@ cw_run_new() {
     "$CW_E2E_RUN_DIR/logs" "$CW_E2E_RUN_DIR/down" \
     "$CW_E2E_RUN_DIR/up" "$CW_E2E_RUN_DIR/persistence"
   mkdir -p "$CW_E2E_EVIDENCE_ROOT"
-  printf '%s\n' "$CW_E2E_RUN_DIR" > "$CW_E2E_EVIDENCE_ROOT/current.tmp"
-  mv "$CW_E2E_EVIDENCE_ROOT/current.tmp" "$CW_E2E_EVIDENCE_ROOT/current"
+  _cw_run_pointer=${CW_E2E_RUN_POINTER:-$CW_E2E_EVIDENCE_ROOT/current}
+  printf '%s\n' "$CW_E2E_RUN_DIR" > "$_cw_run_pointer.tmp"
+  mv "$_cw_run_pointer.tmp" "$_cw_run_pointer"
   cw_state_write
   cw_state_index_write
 }
@@ -400,7 +430,8 @@ cw_run_cycle() {
   _cw_cycle_log=$CW_E2E_RUN_DIR/cycles/$_cw_cycle_name.log
   _cw_cycle_rc=0
   mkdir -p "$CW_E2E_RUN_DIR/cycles" "$CW_E2E_TMP"
-  cw_compose run --rm --no-deps -T "$@" certwarden run-cycle \
+  cw_compose run --rm --no-deps -T "$@" \
+    "${CW_E2E_CERTWARDEN_SERVICE:-certwarden}" run-cycle \
     > "$_cw_cycle_tmp" 2>&1 || _cw_cycle_rc=$?
   cw_sanitize_stream < "$_cw_cycle_tmp" > "$_cw_cycle_log"
   printf '%s\n' "$_cw_cycle_rc" > "$CW_E2E_RUN_DIR/cycles/$_cw_cycle_name.rc"
@@ -814,7 +845,16 @@ cw_manifest_write() {
     --arg apisix_admin "$CW_E2E_APISIX_ADMIN_PORT" \
     --arg apisix_ssl "$CW_E2E_APISIX_SSL_PORT" \
     '{pebble: $pebble, pebble_mgmt: $pebble_mgmt, challtestsrv_dns: $challtestsrv_dns, challtestsrv_http: $challtestsrv_http, etcd: $etcd, apisix_admin: $apisix_admin, apisix_ssl: $apisix_ssl}')
+  _cw_manifest_extra={}
+  if command -v cw_manifest_extra > /dev/null 2>&1; then
+    _cw_manifest_extra=$(cw_manifest_extra 2> /dev/null) ||
+      _cw_manifest_extra='{}'
+  fi
+  [ -n "$_cw_manifest_extra" ] || _cw_manifest_extra='{}'
   jq -n \
+    --arg topology "${CW_E2E_TOPOLOGY:-single-node-bridge}" \
+    --argjson simulation "${CW_E2E_SIMULATION:-true}" \
+    --argjson extra "$_cw_manifest_extra" \
     --arg run_id "${CW_E2E_RUN_ID:-}" \
     --arg project "${CW_E2E_PROJECT:-}" \
     --arg command "$_cw_manifest_command" \
@@ -837,12 +877,14 @@ cw_manifest_write() {
       created_at: $created_at,
       finished_at: $finished_at,
       owned: ($owned == 1),
+      topology: $topology,
+      simulation: $simulation,
       ports: $ports,
       cycles: $cycles,
       certificates: $certificates,
       doctor: {rc: $doctor_rc},
       files: $files
-    }' > "$CW_E2E_RUN_DIR/manifest.json.tmp"
+    } + $extra' > "$CW_E2E_RUN_DIR/manifest.json.tmp"
   mv "$CW_E2E_RUN_DIR/manifest.json.tmp" "$CW_E2E_RUN_DIR/manifest.json"
 }
 
@@ -1038,11 +1080,16 @@ cw_cmd_up() {
   if [ -n "${CW_E2E_RUN_DIR:-}" ] || [ -n "${CW_E2E_RUN_ID:-}" ]; then
     _cw_up_explicit=1
   fi
+  _cw_up_env_snapshot=$(mktemp "${TMPDIR:-/tmp}/certwarden-e2e-env.XXXXXX")
+  cw_env_snapshot "$_cw_up_env_snapshot"
   if [ "$_cw_up_mode" = --new ]; then
     if cw_run_open && [ "${CW_E2E_STARTED:-0}" = 1 ]; then
+      rm -f "$_cw_up_env_snapshot"
       cw_fail "run $CW_E2E_RUN_ID is active; run down first"
       return 1
     fi
+    cw_env_restore "$_cw_up_env_snapshot"
+    rm -f "$_cw_up_env_snapshot"
     CW_E2E_RUN_DIR=
     CW_E2E_RUN_ID=
     CW_E2E_PROJECT=
@@ -1053,10 +1100,15 @@ cw_cmd_up() {
     export CW_E2E_OWNED CW_E2E_STARTED
     cw_run_new
   elif cw_run_open && [ "${CW_E2E_STARTED:-0}" = 1 ]; then
+    rm -f "$_cw_up_env_snapshot"
     :
   elif [ "$_cw_up_explicit" = 1 ]; then
+    cw_env_restore "$_cw_up_env_snapshot"
+    rm -f "$_cw_up_env_snapshot"
     cw_run_new
   else
+    cw_env_restore "$_cw_up_env_snapshot"
+    rm -f "$_cw_up_env_snapshot"
     CW_E2E_RUN_DIR=
     CW_E2E_RUN_ID=
     CW_E2E_PROJECT=

@@ -1,0 +1,235 @@
+# Test-only three-Node topology on one Docker host.
+# This is a single-host simulation, not a real three-host deployment.
+services:
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+    command:
+      - -config
+      - /test/config/pebble-config.json
+      - -dnsserver
+      - challtestsrv:8053
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+      PEBBLE_AUTHZREUSE: "0"
+    volumes:
+      - ../pebble-config.json:/test/config/pebble-config.json:ro
+    ports:
+      - "${CW_E2E_PEBBLE_PORT:-34000}:14000"
+      - "${CW_E2E_PEBBLE_MGMT_PORT:-35000}:15000"
+    networks:
+      - cluster-e2e
+
+  challtestsrv:
+    image: ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c
+    command:
+      - -dnsserver
+      - :8053
+      - -management
+      - :8055
+      - -http01
+      - ""
+      - -https01
+      - ""
+      - -tlsalpn01
+      - ""
+      - -doh
+      - ""
+    ports:
+      - "${CW_E2E_CHALLTESTSRV_DNS_PORT:-38053}:8053/udp"
+      - "${CW_E2E_CHALLTESTSRV_DNS_PORT:-38053}:8053/tcp"
+      - "${CW_E2E_CHALLTESTSRV_HTTP_PORT:-38055}:8055"
+    networks:
+      - cluster-e2e
+
+  etcd1:
+    image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd1
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd1:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd1:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=certwarden-e2e-cluster
+    volumes:
+      - etcd1-data:/var/lib/etcd
+    ports:
+      - "${CW_E2E_ETCD1_PORT:-32379}:2379"
+    networks:
+      - cluster-e2e
+
+  etcd2:
+    image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd2
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd2:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd2:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=certwarden-e2e-cluster
+    volumes:
+      - etcd2-data:/var/lib/etcd
+    ports:
+      - "${CW_E2E_ETCD2_PORT:-32380}:2379"
+    networks:
+      - cluster-e2e
+
+  etcd3:
+    image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd3
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd3:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd3:2380
+      - --initial-cluster=etcd1=http://etcd1:2380,etcd2=http://etcd2:2380,etcd3=http://etcd3:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=certwarden-e2e-cluster
+    volumes:
+      - etcd3-data:/var/lib/etcd
+    ports:
+      - "${CW_E2E_ETCD3_PORT:-32381}:2379"
+    networks:
+      - cluster-e2e
+
+  apisix1:
+    image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    volumes:
+      - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    ports:
+      - "${CW_E2E_APISIX1_ADMIN_PORT:-39180}:9180"
+      - "${CW_E2E_APISIX1_SSL_PORT:-39443}:9443"
+    networks:
+      - cluster-e2e
+
+  apisix2:
+    image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    volumes:
+      - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    ports:
+      - "${CW_E2E_APISIX2_ADMIN_PORT:-39181}:9180"
+      - "${CW_E2E_APISIX2_SSL_PORT:-39444}:9443"
+    networks:
+      - cluster-e2e
+
+  apisix3:
+    image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    volumes:
+      - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    ports:
+      - "${CW_E2E_APISIX3_ADMIN_PORT:-39182}:9180"
+      - "${CW_E2E_APISIX3_SSL_PORT:-39445}:9443"
+    networks:
+      - cluster-e2e
+
+  certwarden-a:
+    build:
+      context: ../../..
+      dockerfile: Dockerfile
+    image: certwarden:e2e
+    entrypoint:
+      - /usr/local/bin/certwarden
+    environment:
+      LOCK_BACKEND: etcd
+      DEPLOY_TARGET: apisix
+      DOMAINS: alpha.certwarden.test,beta.certwarden.test
+      ACME_ACCOUNT_EMAIL: certwarden@example.test
+      ACME_SERVER: https://pebble:14000/dir
+      ACME_DNS_HOOK: dns_challtestsrv
+      ACME_DNS_SLEEP: "0"
+      CHALLTESTSRV_URL: http://challtestsrv:8055
+      CA_BUNDLE: /etc/certwarden/pebble.minica.pem
+      CF_Token: ""
+      RENEW_THRESHOLD_DAYS: "30"
+      ETCD_ENDPOINTS: http://etcd1:2379,http://etcd2:2379,http://etcd3:2379
+      ETCD_LOCK_KEY: /locks/certwarden
+      APISIX_ADMIN_URL: http://apisix1:9180/apisix/admin/ssls/1
+      APISIX_ADMIN_KEY: e2e-admin-key
+      APISIX_ADMIN_TIMEOUT_SECONDS: "10"
+      APISIX_SNIS: ""
+    volumes:
+      - acme-state-a:/var/lib/certwarden/acme
+      - ../dnsapi:/usr/lib/acme.sh/dnsapi:ro
+      - ../pebble.minica.pem:/etc/certwarden/pebble.minica.pem:ro
+    networks:
+      - cluster-e2e
+
+  certwarden-b:
+    image: certwarden:e2e
+    entrypoint:
+      - /usr/local/bin/certwarden
+    environment:
+      LOCK_BACKEND: etcd
+      DEPLOY_TARGET: apisix
+      DOMAINS: alpha.certwarden.test,beta.certwarden.test
+      ACME_ACCOUNT_EMAIL: certwarden@example.test
+      ACME_SERVER: https://pebble:14000/dir
+      ACME_DNS_HOOK: dns_challtestsrv
+      ACME_DNS_SLEEP: "0"
+      CHALLTESTSRV_URL: http://challtestsrv:8055
+      CA_BUNDLE: /etc/certwarden/pebble.minica.pem
+      CF_Token: ""
+      RENEW_THRESHOLD_DAYS: "30"
+      ETCD_ENDPOINTS: http://etcd1:2379,http://etcd2:2379,http://etcd3:2379
+      ETCD_LOCK_KEY: /locks/certwarden
+      APISIX_ADMIN_URL: http://apisix2:9180/apisix/admin/ssls/1
+      APISIX_ADMIN_KEY: e2e-admin-key
+      APISIX_ADMIN_TIMEOUT_SECONDS: "10"
+      APISIX_SNIS: ""
+    volumes:
+      - acme-state-b:/var/lib/certwarden/acme
+      - ../dnsapi:/usr/lib/acme.sh/dnsapi:ro
+      - ../pebble.minica.pem:/etc/certwarden/pebble.minica.pem:ro
+    networks:
+      - cluster-e2e
+
+  certwarden-c:
+    image: certwarden:e2e
+    entrypoint:
+      - /usr/local/bin/certwarden
+    environment:
+      LOCK_BACKEND: etcd
+      DEPLOY_TARGET: apisix
+      DOMAINS: alpha.certwarden.test,beta.certwarden.test
+      ACME_ACCOUNT_EMAIL: certwarden@example.test
+      ACME_SERVER: https://pebble:14000/dir
+      ACME_DNS_HOOK: dns_challtestsrv
+      ACME_DNS_SLEEP: "0"
+      CHALLTESTSRV_URL: http://challtestsrv:8055
+      CA_BUNDLE: /etc/certwarden/pebble.minica.pem
+      CF_Token: ""
+      RENEW_THRESHOLD_DAYS: "30"
+      ETCD_ENDPOINTS: http://etcd1:2379,http://etcd2:2379,http://etcd3:2379
+      ETCD_LOCK_KEY: /locks/certwarden
+      APISIX_ADMIN_URL: http://apisix3:9180/apisix/admin/ssls/1
+      APISIX_ADMIN_KEY: e2e-admin-key
+      APISIX_ADMIN_TIMEOUT_SECONDS: "10"
+      APISIX_SNIS: ""
+    volumes:
+      - acme-state-c:/var/lib/certwarden/acme
+      - ../dnsapi:/usr/lib/acme.sh/dnsapi:ro
+      - ../pebble.minica.pem:/etc/certwarden/pebble.minica.pem:ro
+    networks:
+      - cluster-e2e
+
+networks:
+  cluster-e2e:
+    driver: bridge
+
+volumes:
+  etcd1-data:
+  etcd2-data:
+  etcd3-data:
+  acme-state-a:
+  acme-state-b:
+  acme-state-c:
