@@ -288,7 +288,7 @@ jq . .e2e-evidence/coverage/coverage.json
 The report separates Bats, single Node, single-host cluster simulation, real
 three-host, and Cloudflare/Let's Encrypt staging. Unexecuted entries are
 `unverified`, never `passed`. PR and nightly/manual tiers are listed with
-duration and timeout. Per-scenario Bats ownership comes from
+duration and timeout. Per-layer, per-scenario Bats ownership comes from
 `tests/e2e/bats-coverage.json`; a scenario without a declared Bats test stays
 `unverified` even when the Bats suite passes.
 
