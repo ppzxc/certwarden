@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Pebble Cycle issuance and renewal
+      - name: Pebble Cycle issuance, renewal, keep, and restart persistence
         run: make test-e2e
 
       - name: Upload E2E evidence
