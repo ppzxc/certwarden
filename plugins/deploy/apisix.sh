@@ -16,12 +16,9 @@ _cw_deploy_admin_timeout_value() {
   printf '%s\n' "$_cw_deploy_timeout"
 }
 
-_cw_deploy_write_guard() {
-  if [ -z "${CERTWARDEN_WRITE_GUARD:-}" ]; then
-    return 0
-  fi
-  command -v "$CERTWARDEN_WRITE_GUARD" > /dev/null 2>&1 || return 2
-  "$CERTWARDEN_WRITE_GUARD"
+# Override in the caller when writes must be fenced by a live lock.
+cw_deploy_before_write() {
+  return 0
 }
 
 _cw_deploy_admin_get() {
@@ -72,6 +69,7 @@ _cw_deploy_expiry_from_json() {
   _cw_deploy_expiry_end=$(openssl x509 \
     -in "$_cw_deploy_expiry_cert_file" \
     -noout \
+    -dateopt iso_8601 \
     -enddate 2> /dev/null) || {
       rm -f "$_cw_deploy_expiry_cert_file"
       return 2
@@ -81,18 +79,9 @@ _cw_deploy_expiry_from_json() {
     notAfter=*) ;;
     *) return 2 ;;
   esac
-  _cw_deploy_expiry_date=$(printf '%s' "${_cw_deploy_expiry_end#notAfter=}" |
-    tr -s ' ')
-  _cw_deploy_expiry_epoch=$(LC_ALL=C jq -rn --arg value "$_cw_deploy_expiry_date" '
-    try (
-      ($value | strptime("%b %d %H:%M:%S %Y GMT") | mktime) as $epoch
-      | if ($epoch | type) == "number"
-        then $epoch | tostring
-        else error("invalid notAfter")
-        end
-    )
-    catch empty
-  ' 2> /dev/null)
+  _cw_deploy_expiry_epoch=$(printf '%s' "${_cw_deploy_expiry_end#notAfter=}" |
+    jq -Rr 'sub(" "; "T") | fromdateiso8601 | tostring' 2> /dev/null) ||
+    return 2
   [ -n "$_cw_deploy_expiry_epoch" ] || return 2
   _cw_deploy_expiry_epoch=$(_cw_deploy_decimal_normalize \
     "$_cw_deploy_expiry_epoch") || return 2
@@ -149,6 +138,67 @@ _cw_deploy_etcd_put() {
     --dial-timeout=1s \
     --command-timeout=4s \
     put "$1" > /dev/null 2>&1
+}
+
+_cw_deploy_etcd_quote() {
+  printf '%s' "$1" | jq -Rsa .
+}
+
+_cw_deploy_etcd_txn() {
+  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+    return 2
+  fi
+  printf '%s' "$1" | timeout 5s env \
+    -u ETCDCTL_USER \
+    -u ETCDCTL_PASSWORD \
+    -u ETCDCTL_CERT \
+    -u ETCDCTL_KEY \
+    -u ETCDCTL_AUTH_JWT_TOKEN \
+    etcdctl \
+    --endpoints="$ETCD_ENDPOINTS" \
+    --dial-timeout=1s \
+    --command-timeout=4s \
+    txn --write-out=json 2> /dev/null
+}
+
+_cw_deploy_etcd_put_issued() {
+  _cw_deploy_issued_put_key=$1
+  _cw_deploy_issued_put_json=$2
+  _cw_deploy_fencing_key=${3:-}
+  _cw_deploy_fencing_token=${4:-}
+
+  if [ -z "$_cw_deploy_fencing_key" ] && [ -z "$_cw_deploy_fencing_token" ]; then
+    _cw_deploy_etcd_put \
+      "$_cw_deploy_issued_put_key" \
+      "$_cw_deploy_issued_put_json"
+    return $?
+  fi
+  if [ -z "$_cw_deploy_fencing_key" ] || [ -z "$_cw_deploy_fencing_token" ]; then
+    return 2
+  fi
+
+  _cw_deploy_fencing_key_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_fencing_key") || return 2
+  _cw_deploy_fencing_token_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_fencing_token") || return 2
+  _cw_deploy_issued_put_key_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_issued_put_key") || return 2
+  _cw_deploy_issued_put_json_q=$(_cw_deploy_etcd_quote \
+    "$_cw_deploy_issued_put_json") || return 2
+  _cw_deploy_issued_txn=$(printf \
+    'value(%s) = %s\n\nput %s %s\n\n\nX' \
+    "$_cw_deploy_fencing_key_q" \
+    "$_cw_deploy_fencing_token_q" \
+    "$_cw_deploy_issued_put_key_q" \
+    "$_cw_deploy_issued_put_json_q") || return 2
+  _cw_deploy_issued_txn=${_cw_deploy_issued_txn%X}
+  _cw_deploy_issued_txn_out=$(_cw_deploy_etcd_txn \
+    "$_cw_deploy_issued_txn") || return 2
+  if printf '%s' "$_cw_deploy_issued_txn_out" |
+    jq -e '.succeeded == true' > /dev/null 2>&1; then
+    return 0
+  fi
+  return 2
 }
 
 _cw_deploy_issued_load() {
@@ -424,12 +474,19 @@ cw_deploy_apply() {
     --rawfile cert "$2" \
     --argjson snis "$_cw_deploy_apply_snis" \
     '{cert: $cert, key: $key, snis: $snis}' 2> /dev/null) || return 2
-  _cw_deploy_write_guard || return 2
+  cw_deploy_before_write || return 2
   _cw_deploy_admin_put_json "$_cw_deploy_apply_body"
 }
 
 cw_deploy_publish() {
-  if [ "$#" -ne 2 ] || [ ! -s "$1" ] || [ ! -s "$2" ]; then
+  case $# in
+    2 | 4) ;;
+    *) return 2 ;;
+  esac
+  if [ ! -s "$1" ] || [ ! -s "$2" ]; then
+    return 2
+  fi
+  if [ "$#" -eq 4 ] && { [ -z "$3" ] || [ -z "$4" ]; }; then
     return 2
   fi
   if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
@@ -446,8 +503,10 @@ cw_deploy_publish() {
     --rawfile fullchain "$2" \
     --argjson recorded_at "$_cw_deploy_publish_now" \
     '{key: $key, fullchain: $fullchain, recorded_at: $recorded_at}' 2> /dev/null) || return 2
-  _cw_deploy_write_guard || return 2
-  _cw_deploy_etcd_put "/certwarden/issued/$_cw_deploy_publish_id" \
-    "$_cw_deploy_publish_json" || return 2
+  _cw_deploy_etcd_put_issued \
+    "/certwarden/issued/$_cw_deploy_publish_id" \
+    "$_cw_deploy_publish_json" \
+    "${3:-}" \
+    "${4:-}" || return 2
   cw_deploy_apply "$1" "$2"
 }

@@ -123,7 +123,13 @@ CERTWARDEN_ROOT=$root
 export CERTWARDEN_ROOT
 . "$CERTWARDEN_ROOT/lib/common.sh"
 . "$CERTWARDEN_ROOT/lib/lock.sh"
-trap _cw_lock_exit_trap EXIT INT TERM
+_cw_test_exit_trap() {
+  _cw_test_status=$?
+  trap - EXIT INT TERM
+  _cw_lock_release || true
+  exit "$_cw_test_status"
+}
+trap _cw_test_exit_trap EXIT INT TERM
 _cw_lock_acquire || exit $?
 printf '%s\n' "$_cw_etcd_keepalive_pid" > "$out/keepalive.pid"
 printf '%s\n' "$_cw_etcd_lease_hex" > "$out/lease.hex"

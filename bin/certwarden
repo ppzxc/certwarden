@@ -22,15 +22,38 @@ export CERTWARDEN_ROOT
 # shellcheck disable=SC1091
 . "$CERTWARDEN_ROOT/plugins/deploy/apisix.sh"
 
+# The deploy plugin calls this hook before changing the SSL resource.
+# shellcheck disable=SC2329
+cw_deploy_before_write() {
+  # shellcheck disable=SC2119
+  _cw_lock_hold
+}
+
+# shellcheck disable=SC2329
+_cw_cycle_cleanup() {
+  _cw_acme_cleanup || true
+  _cw_lock_release || true
+}
+
 # shellcheck disable=SC2329
 _cw_cycle_exit_trap() {
   _cw_cycle_status=$?
   trap - EXIT INT TERM
-  _cw_acme_cleanup || true
-  _cw_lock_release || true
+  _cw_cycle_cleanup
   exit "$_cw_cycle_status"
 }
-trap _cw_cycle_exit_trap EXIT INT TERM
+
+# shellcheck disable=SC2329
+_cw_cycle_signal_trap() {
+  _cw_cycle_status=$1
+  trap - EXIT INT TERM
+  _cw_cycle_cleanup
+  exit "$_cw_cycle_status"
+}
+
+trap _cw_cycle_exit_trap EXIT
+trap '_cw_cycle_signal_trap 130' INT
+trap '_cw_cycle_signal_trap 143' TERM
 
 if [ "$#" -ne 1 ] || [ "$1" != "run-cycle" ]; then
   _cw_err "usage: certwarden run-cycle"
@@ -55,9 +78,6 @@ if [ "$status" -ne 0 ]; then
   exit 2
 fi
 
-CERTWARDEN_WRITE_GUARD=_cw_lock_hold
-export CERTWARDEN_WRITE_GUARD
-
 status=0
 action=$(cw_deploy_reconcile) || status=$?
 if [ "$status" -ne 0 ]; then
@@ -74,10 +94,11 @@ case $action in
       exit 2
     fi
 
-    # ACME can outlive the Leader. Never write a dead lock's result.
+    _cw_cycle_fencing_key=${ETCD_LOCK_KEY:-/locks/certwarden}
+    _cw_cycle_fencing_token=
     status=0
     # shellcheck disable=SC2119
-    _cw_lock_hold || status=$?
+    _cw_cycle_fencing_token=$(_cw_lock_fencing_token) || status=$?
     if [ "$status" -ne 0 ]; then
       _cw_acme_cleanup
       exit 2
@@ -86,7 +107,9 @@ case $action in
     status=0
     cw_deploy_publish \
       "$_cw_acme_key_file" \
-      "$_cw_acme_fullchain_file" || status=$?
+      "$_cw_acme_fullchain_file" \
+      "$_cw_cycle_fencing_key" \
+      "$_cw_cycle_fencing_token" || status=$?
     _cw_acme_cleanup
     if [ "$status" -ne 0 ]; then
       exit 2

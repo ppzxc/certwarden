@@ -4,7 +4,6 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   unset ETCD_LOCK_KEY
-  unset CERTWARDEN_WRITE_GUARD
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
   # shellcheck disable=SC1091
@@ -685,9 +684,7 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  _cw_test_deny_write() { return 2; }
-  CERTWARDEN_WRITE_GUARD=_cw_test_deny_write
-  export CERTWARDEN_WRITE_GUARD
+  cw_deploy_before_write() { return 2; }
 
   run cw_deploy_apply "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
@@ -695,18 +692,57 @@ teardown() {
   [ -z "$(cw_test_admin_requests)" ]
 }
 
-@test "publish: write guard failure writes neither issued copy nor Admin request" {
+@test "publish: write guard failure leaves issued copy but makes no Admin request" {
   key_file=$BATS_TEST_TMPDIR/key.pem
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  _cw_test_deny_write() { return 2; }
-  CERTWARDEN_WRITE_GUARD=_cw_test_deny_write
-  export CERTWARDEN_WRITE_GUARD
+  cw_deploy_before_write() { return 2; }
 
   run cw_deploy_publish "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  [ -z "$(cw_test_admin_requests)" ]
+  [ -n "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+}
+
+@test "publish: matching fencing token writes issued copy and SSL resource" {
+  key=$'-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n'
+  fullchain=$'-----BEGIN CERTIFICATE-----\ncert\n-----END CERTIFICATE-----\n'
+  key_file=$BATS_TEST_TMPDIR/key.pem
+  fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
+  printf '%s' "$key" > "$key_file"
+  printf '%s' "$fullchain" > "$fullchain_file"
+  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+    put /locks/certwarden test-marker > /dev/null
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  run cw_deploy_publish \
+    "$key_file" "$fullchain_file" /locks/certwarden test-marker
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+
+  issued=$(cw_test_issued_json 1)
+  printf '%s' "$issued" | jq -e --arg key "$key" --arg cert "$fullchain" \
+    '.key == $key and .fullchain == $cert' > /dev/null
+  put=$(cw_test_admin_put_requests)
+  printf '%s' "$put" | jq -e --arg key "$key" --arg cert "$fullchain" \
+    '.body | fromjson | .key == $key and .cert == $cert' > /dev/null
+}
+
+@test "publish: stale fencing token writes neither issued copy nor Admin request" {
+  key_file=$BATS_TEST_TMPDIR/key.pem
+  fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
+  printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
+  printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
+  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+    put /locks/certwarden other-marker > /dev/null
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  run cw_deploy_publish \
+    "$key_file" "$fullchain_file" /locks/certwarden test-marker
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
   [ -z "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_admin_requests)" ]
 }
