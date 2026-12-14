@@ -86,12 +86,14 @@ sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
 
-The PR cluster path (`make test-e2e-cluster` / `drive all`) also runs the
-PR-safe `etcd-one-member-down` scenario: quorum 2 survives one stopped etcd
-member, a write-required Cycle succeeds, and all three APISIXes keep serving.
+`drive all` runs concurrent contention, a different-Node keep, context
+Cycles, DNS-01 renewal from a third Node, final propagation, and the PR-safe
+`etcd-one-member-down` scenario: quorum 2 survives one stopped etcd member,
+a write-required Cycle succeeds, and all three APISIXes keep serving.
 Nightly/manual scenarios (`etcd-quorum-loss`, `etcd-rolling-restart`) are
 separate `drive` entries with per-scenario `.meta` tier files; they are not in
-the PR path.
+the PR path. Scenario modules record per-Node rc/log roles, before/after
+fingerprints, issued metadata, and lock state.
 
 See `cluster/README.md` and `cluster/scenarios/README.md` for topology, ports,
 tiers, and evidence details.

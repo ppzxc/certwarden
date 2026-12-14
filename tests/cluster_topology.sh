@@ -121,4 +121,19 @@ done
 grep -q 'prefix: /apisix' "$root/tests/e2e/cluster/apisix-config.yaml" ||
   fail "APISIX config does not use the shared /apisix prefix"
 
+for scenario in common contention renewal; do
+  [ -f "$root/tests/e2e/cluster/scenarios/$scenario.sh" ] ||
+    fail "missing cluster scenario $scenario.sh"
+done
+grep -q 'scenarios/contention.sh' "$root/tests/e2e/cluster/harness.sh" ||
+  fail "cluster harness does not load the contention scenario"
+grep -q 'scenarios/renewal.sh' "$root/tests/e2e/cluster/harness.sh" ||
+  fail "cluster harness does not load the renewal scenario"
+grep -q 'cw_drive_one contention cw_feature_cluster_contention' \
+  "$root/tests/e2e/cluster/harness.sh" ||
+  fail "cluster all does not run contention"
+grep -q 'cw_drive_one renewal cw_feature_cluster_renewal' \
+  "$root/tests/e2e/cluster/harness.sh" ||
+  fail "cluster all does not run renewal"
+
 printf '%s\n' 'cluster topology ok'
