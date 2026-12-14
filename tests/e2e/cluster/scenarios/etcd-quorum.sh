@@ -179,6 +179,7 @@ cw_scenario_record_etcd_state() {
     _cw_record_etcd_name=${_cw_record_etcd_spec%%:*}
     _cw_record_etcd_port=${_cw_record_etcd_spec#*:}
     _cw_record_etcd_health=$(curl --silent --show-error \
+      --connect-timeout 2 --max-time 5 \
       "http://127.0.0.1:$_cw_record_etcd_port/health" 2> /dev/null || true)
     if [ -n "$_cw_record_etcd_health" ]; then
       printf '%s' "$_cw_record_etcd_health" | jq . \
@@ -245,6 +246,53 @@ cw_scenario_snapshot_ssl() {
         snis: (.value.snis // (if .value.sni then [.value.sni] else [] end)),
         has_private_key: (((.value.key // "") | length) > 0)}' \
       > "$_cw_snapshot_ssl_dir/ssl-$_cw_snapshot_ssl_name.json"
+  done
+}
+
+# Count mutating Admin API requests observed in each APISIX access log. The
+# quorum-loss scenario snapshots this before the fault and after the failed
+# Cycle; a read-only/failing Cycle must not add an APISIX Admin write.
+cw_scenario_record_admin_writes() {
+  _cw_admin_writes_label=$1
+  _cw_admin_writes_dir=$CW_E2E_RUN_DIR/scenarios/$_cw_admin_writes_label
+  mkdir -p "$_cw_admin_writes_dir"
+  for _cw_admin_writes_node in apisix1 apisix2 apisix3; do
+    _cw_admin_writes_raw=$CW_E2E_TMP/admin-writes-$_cw_admin_writes_node.raw
+    _cw_admin_writes_log=$_cw_admin_writes_dir/admin-writes-$_cw_admin_writes_node.log
+    if ! cw_compose logs --no-color "$_cw_admin_writes_node" \
+      > "$_cw_admin_writes_raw" 2> /dev/null; then
+      cw_fail "could not read $_cw_admin_writes_node logs for Admin write evidence"
+      rm -f "$_cw_admin_writes_raw"
+      return 1
+    fi
+    cw_sanitize_stream < "$_cw_admin_writes_raw" |
+      grep -E '"(PUT|POST|PATCH|DELETE) /apisix/admin/[^"]* HTTP/[0-9.]+" [0-9]{3}' \
+        > "$_cw_admin_writes_log" || true
+    rm -f "$_cw_admin_writes_raw"
+    _cw_admin_writes_count=$(wc -l < "$_cw_admin_writes_log" |
+      tr -d '[:space:]')
+    jq -n \
+      --arg node "$_cw_admin_writes_node" \
+      --argjson writes "${_cw_admin_writes_count:-0}" \
+      '{node: $node, writes: $writes}' \
+      > "$_cw_admin_writes_dir/admin-writes-$_cw_admin_writes_node.json"
+  done
+}
+
+cw_scenario_assert_admin_writes_unchanged() {
+  _cw_admin_before_label=$1
+  _cw_admin_after_label=$2
+  for _cw_admin_node in apisix1 apisix2 apisix3; do
+    _cw_admin_before=$(jq -er '.writes' \
+      "$CW_E2E_RUN_DIR/scenarios/$_cw_admin_before_label/admin-writes-$_cw_admin_node.json" \
+      2> /dev/null) || return 1
+    _cw_admin_after=$(jq -er '.writes' \
+      "$CW_E2E_RUN_DIR/scenarios/$_cw_admin_after_label/admin-writes-$_cw_admin_node.json" \
+      2> /dev/null) || return 1
+    if [ "$_cw_admin_before" != "$_cw_admin_after" ]; then
+      cw_fail "$_cw_admin_node Admin write count changed from $_cw_admin_before to $_cw_admin_after"
+      return 1
+    fi
   done
 }
 
@@ -365,10 +413,13 @@ cw_cluster_wait_new_fingerprint() {
   done
 }
 
-cw_scenario_assert_renewed() {
-  _cw_renewed_log=$1
-  grep -qx 'renew' "$_cw_renewed_log" || {
-    cw_fail "Cycle did not take the write-required renew path"
+# The product captures the reconcile action internally, so the log does not
+# contain "renew". ACME success is the observable write-required path; callers
+# also assert the new issued-copy metadata and serving fingerprint.
+cw_scenario_assert_write_required() {
+  _cw_write_required_log=$1
+  grep -q 'Cert success' "$_cw_write_required_log" || {
+    cw_fail "Cycle did not complete ACME issuance on a write-required path"
     return 1
   }
 }
@@ -376,13 +427,9 @@ cw_scenario_assert_renewed() {
 cw_scenario_assert_no_acme_write() {
   _cw_no_acme_log=$1
   if grep -Eq \
-    'dns_challtestsrv|acme\.sh|Cert success|Creating domain key|Verifying:|BEGIN CERTIFICATE' \
+    'Using CA:|Multi domain=|Adding TXT value|dns_challtestsrv|acme\.sh|Creating domain key|Verifying:|Verification finished|Order status|Downloading cert|Cert success|Installing key|Installing full chain|BEGIN CERTIFICATE' \
     "$_cw_no_acme_log"; then
     cw_fail "Cycle invoked ACME while quorum was lost"
-    return 1
-  fi
-  if grep -qx 'renew' "$_cw_no_acme_log"; then
-    cw_fail "Cycle reached the renew path while quorum was lost"
     return 1
   fi
 }
@@ -477,7 +524,7 @@ cw_scenario_etcd_one_member_down() {
   cw_cluster_cycle a "$_cw_one_cycle" || return 1
   cw_assert_no_cloudflare "$CW_E2E_RUN_DIR/cycles/$_cw_one_cycle.log" ||
     return 1
-  cw_scenario_assert_renewed "$CW_E2E_RUN_DIR/cycles/$_cw_one_cycle.log" ||
+  cw_scenario_assert_write_required "$CW_E2E_RUN_DIR/cycles/$_cw_one_cycle.log" ||
     return 1
   _cw_one_after_fp=$(cw_cluster_wait_new_fingerprint \
     alpha.certwarden.test "$_cw_one_before_fp") || return 1
@@ -500,6 +547,8 @@ cw_scenario_etcd_one_member_down() {
   cw_wait_for "$_cw_one_member healthy" cw_cluster_etcd_health_port \
     "$_cw_one_port" || return 1
   cw_wait_for "quorum 3 restored" cw_cluster_assert_quorum 3 || return 1
+  cw_wait_for "APISIX Admin after etcd restore" cw_check_apisix ||
+    return 1
   cw_scenario_record_etcd_state one-member-restored
   cw_scenario_assert_serving_fingerprint "$_cw_one_after_fp" \
     one-member-serving-restored || return 1
@@ -532,6 +581,7 @@ cw_scenario_etcd_quorum_loss() {
   _cw_loss_before_fp=$(cw_scenario_baseline_fingerprint) || return 1
   cw_scenario_snapshot_issued quorum-loss-before || return 1
   cw_scenario_snapshot_ssl quorum-loss-before || return 1
+  cw_scenario_record_admin_writes quorum-loss-before || return 1
   cw_assert_lock_clear || return 1
 
   cw_scenario_event etcd-quorum-loss stop "$_cw_loss_stopped"
@@ -556,6 +606,10 @@ cw_scenario_etcd_quorum_loss() {
     "$CW_E2E_RUN_DIR/cycles/$_cw_loss_cycle.log" || return 1
   cw_scenario_assert_serving_fingerprint "$_cw_loss_before_fp" \
     quorum-loss-serving-after-cycle || return 1
+  cw_scenario_record_admin_writes quorum-loss-degraded-after-cycle ||
+    return 1
+  cw_scenario_assert_admin_writes_unchanged quorum-loss-before \
+    quorum-loss-degraded-after-cycle || return 1
 
   cw_scenario_event etcd-quorum-loss start "$_cw_loss_stopped"
   # shellcheck disable=SC2086
@@ -573,12 +627,17 @@ cw_scenario_etcd_quorum_loss() {
       "$_cw_loss_port" || return 1
   done
   cw_wait_for "quorum 3 restored" cw_cluster_assert_quorum 3 || return 1
+  cw_wait_for "APISIX Admin after quorum restore" cw_check_apisix ||
+    return 1
   cw_scenario_record_etcd_state quorum-loss-restored
   cw_scenario_snapshot_issued quorum-loss-after-restore || return 1
   cw_scenario_snapshot_ssl quorum-loss-after-restore || return 1
+  cw_scenario_record_admin_writes quorum-loss-after-restore || return 1
   cw_scenario_assert_issued_unchanged quorum-loss-before \
     quorum-loss-after-restore || return 1
   cw_scenario_assert_ssl_unchanged quorum-loss-before \
+    quorum-loss-after-restore || return 1
+  cw_scenario_assert_admin_writes_unchanged quorum-loss-before \
     quorum-loss-after-restore || return 1
   cw_assert_lock_clear || return 1
   cw_record_lock
@@ -589,7 +648,7 @@ cw_scenario_etcd_quorum_loss() {
   cw_cluster_cycle c "$_cw_loss_recovery_cycle" || return 1
   cw_assert_no_cloudflare \
     "$CW_E2E_RUN_DIR/cycles/$_cw_loss_recovery_cycle.log" || return 1
-  cw_scenario_assert_renewed \
+  cw_scenario_assert_write_required \
     "$CW_E2E_RUN_DIR/cycles/$_cw_loss_recovery_cycle.log" || return 1
   _cw_loss_after_fp=$(cw_cluster_wait_new_fingerprint \
     alpha.certwarden.test "$_cw_loss_before_fp") || return 1
@@ -650,7 +709,7 @@ cw_scenario_etcd_rolling_restart() {
     cw_cluster_cycle "$_cw_rolling_node" "$_cw_rolling_cycle" || return 1
     cw_assert_no_cloudflare \
       "$CW_E2E_RUN_DIR/cycles/$_cw_rolling_cycle.log" || return 1
-    cw_scenario_assert_renewed \
+    cw_scenario_assert_write_required \
       "$CW_E2E_RUN_DIR/cycles/$_cw_rolling_cycle.log" || return 1
     _cw_rolling_new_fp=$(cw_cluster_wait_new_fingerprint \
       alpha.certwarden.test "$_cw_rolling_previous_fp") || return 1

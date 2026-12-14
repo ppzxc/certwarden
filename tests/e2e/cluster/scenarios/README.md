@@ -57,6 +57,8 @@ Scenario evidence is under the run directory's `scenarios/`:
   fingerprint, lease, `recorded_at`), never the private key
 - `<label>/ssl-apisixN.json`: redacted SSL metadata (`update_time`,
   certificate fingerprint, SNIs, key presence)
+- `<label>/admin-writes-apisixN.json` and `.log`: count and sanitized lines
+  of mutating Admin requests observed in each APISIX access log
 - `<label>/*.sha256` and `certificates/`: per-APISIX serving fingerprints
 - `cycles/`: real `run-cycle` logs and exit codes
 - `locks/certwarden.json`: lock state
@@ -64,8 +66,8 @@ Scenario evidence is under the run directory's `scenarios/`:
 - `manifest.json`: `topology: single-host-3-node-simulation`,
   `simulation: true`, and file hashes
 
-The quorum-loss scenario compares issued-copy and SSL metadata immediately
-after restore, before the recovery Cycle, so an unchanged `recorded_at`,
-`update_time`, and certificate fingerprint proves the failed Cycle wrote
-nothing. The recovery Cycle must then renew, converge all three APISIXes, and
-clear the lock.
+The quorum-loss scenario compares issued-copy and SSL metadata and per-APISIX
+Admin write counts immediately after restore, before the recovery Cycle, so an
+unchanged `recorded_at`, `update_time`, certificate fingerprint, and Admin
+write count proves the failed Cycle wrote nothing. The recovery Cycle must
+then renew, converge all three APISIXes, and clear the lock.

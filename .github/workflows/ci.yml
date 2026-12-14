@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
           submodules: true
 
-      - name: Three-Node DNS-01 issuance and APISIX propagation
+      - name: Three-Node DNS-01 issuance, propagation, and one-member quorum
         run: make test-e2e-cluster
 
       - name: Upload cluster E2E evidence

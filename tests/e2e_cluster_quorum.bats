@@ -127,12 +127,41 @@ EOF
   run cw_scenario_assert_no_acme_write "$log"
   [ "$status" -eq 0 ]
 
-  printf 'renew\n' > "$log"
+  printf 'Cert success\n' > "$log"
   run cw_scenario_assert_no_acme_write "$log"
   [ "$status" -ne 0 ]
 
   printf 'dns_challtestsrv\n' > "$log"
   run cw_scenario_assert_no_acme_write "$log"
+  [ "$status" -ne 0 ]
+}
+
+@test "quorum-loss rejects early ACME setup and write markers" {
+  log=$BATS_TEST_TMPDIR/cycle.log
+  for marker in \
+    'Using CA: https://pebble:14000/dir' \
+    'Multi domain=' \
+    'Adding TXT value: token for domain: _acme-challenge.alpha.certwarden.test' \
+    'Verification finished, beginning signing.' \
+    "Order status is 'processing'" \
+    'Downloading cert.' \
+    'Installing key to: /tmp/key.pem' \
+    'Installing full chain to: /tmp/fullchain.pem'
+  do
+    printf '%s\n' "$marker" > "$log"
+    run cw_scenario_assert_no_acme_write "$log"
+    [ "$status" -ne 0 ] || return 1
+  done
+}
+
+@test "write-required Cycle log must show ACME success" {
+  log=$BATS_TEST_TMPDIR/cycle.log
+  printf 'Cert success\n' > "$log"
+  run cw_scenario_assert_write_required "$log"
+  [ "$status" -eq 0 ]
+
+  printf 'lock acquisition failed\n' > "$log"
+  run cw_scenario_assert_write_required "$log"
   [ "$status" -ne 0 ]
 }
 
@@ -180,6 +209,64 @@ EOF
     and (.cert_sha256 | length) > 0
   ' "$CW_E2E_RUN_DIR/scenarios/snapshot-test/ssl-apisix1.json"
   [ "$status" -eq 0 ]
+}
+
+@test "Admin write evidence counts only mutating APISIX requests" {
+  cw_compose() {
+    case "$*" in
+      "logs --no-color apisix1")
+        printf '%s\n' \
+          'apisix1-1 | 127.0.0.1 "GET /apisix/admin/ssls/1 HTTP/1.1" 200' \
+          'apisix1-1 | 127.0.0.1 "PUT /apisix/admin/ssls/1 HTTP/1.1" 200' \
+          'apisix1-1 | 2026/12/14 [warn] request: "PUT /apisix/admin/ssls/1 HTTP/1.1" failed'
+        ;;
+      "logs --no-color apisix2")
+        printf '%s\n' \
+          'apisix2-1 | 127.0.0.1 "DELETE /apisix/admin/ssls/1 HTTP/1.1" 200' \
+          'apisix2-1 | 127.0.0.1 "PATCH /apisix/admin/ssls/1 HTTP/1.1" 200'
+        ;;
+      *)
+        printf '%s\n' \
+          'apisix3-1 | 127.0.0.1 "GET /apisix/admin/ssls/1 HTTP/1.1" 200'
+        ;;
+    esac
+  }
+
+  cw_scenario_record_admin_writes admin-writes-test
+
+  run jq -e '.node == "apisix1" and .writes == 1' \
+    "$CW_E2E_RUN_DIR/scenarios/admin-writes-test/admin-writes-apisix1.json"
+  [ "$status" -eq 0 ]
+  run jq -e '.node == "apisix2" and .writes == 2' \
+    "$CW_E2E_RUN_DIR/scenarios/admin-writes-test/admin-writes-apisix2.json"
+  [ "$status" -eq 0 ]
+  run jq -e '.node == "apisix3" and .writes == 0' \
+    "$CW_E2E_RUN_DIR/scenarios/admin-writes-test/admin-writes-apisix3.json"
+  [ "$status" -eq 0 ]
+  run grep -c 'PUT /apisix/admin/ssls/1' \
+    "$CW_E2E_RUN_DIR/scenarios/admin-writes-test/admin-writes-apisix1.log"
+  [ "$status" -eq 0 ]
+  [ "$output" -eq 1 ]
+}
+
+@test "quorum-loss Admin write check rejects any APISIX mutation" {
+  for label in quorum-loss-before quorum-loss-degraded; do
+    mkdir -p "$CW_E2E_RUN_DIR/scenarios/$label"
+    for node in apisix1 apisix2 apisix3; do
+      jq -n --arg node "$node" '{node: $node, writes: 2}' \
+        > "$CW_E2E_RUN_DIR/scenarios/$label/admin-writes-$node.json"
+    done
+  done
+
+  run cw_scenario_assert_admin_writes_unchanged \
+    quorum-loss-before quorum-loss-degraded
+  [ "$status" -eq 0 ]
+
+  jq -n '{node: "apisix2", writes: 3}' \
+    > "$CW_E2E_RUN_DIR/scenarios/quorum-loss-degraded/admin-writes-apisix2.json"
+  run cw_scenario_assert_admin_writes_unchanged \
+    quorum-loss-before quorum-loss-degraded
+  [ "$status" -ne 0 ]
 }
 
 @test "etcd scenarios use only stop/start/restart for fault injection" {

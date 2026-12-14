@@ -101,18 +101,22 @@ cw_manifest_extra() {
 }
 
 cw_etcdctl() {
-  cw_compose exec -T etcd1 etcdctl --endpoints=http://127.0.0.1:2379 "$@"
+  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
+    -f "$CW_E2E_COMPOSE_FILE" exec -T etcd1 \
+    etcdctl --endpoints=http://127.0.0.1:2379 "$@"
 }
 
 cw_etcdctl_member() {
   _cw_etcdctl_member_service=$1
   shift
-  cw_compose exec -T "$_cw_etcdctl_member_service" \
+  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
+    -f "$CW_E2E_COMPOSE_FILE" exec -T "$_cw_etcdctl_member_service" \
     etcdctl --endpoints=http://127.0.0.1:2379 "$@"
 }
 
 cw_cluster_etcd_health_port() {
-  curl --silent --fail "http://127.0.0.1:$1/health" > /dev/null 2>&1
+  curl --silent --fail --connect-timeout 2 --max-time 5 \
+    "http://127.0.0.1:$1/health" > /dev/null 2>&1
 }
 
 cw_check_etcd() {
