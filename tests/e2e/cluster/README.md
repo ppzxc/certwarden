@@ -35,9 +35,32 @@ sh tests/e2e/cluster/run.sh all       # all of the above (default)
 ```
 
 `drive` accepts `issuance` (`first-issuance`, `initial-issuance`), `contexts`
-(`context-cycles`), `propagation` (`three-apisix-propagation`), and `all`.
-It never tears the environment down. `up` starts the long-running services
-only; Certwarden contexts run on demand through `docker compose run`.
+(`context-cycles`), `propagation` (`three-apisix-propagation`),
+`etcd-one-member-down`, `etcd-quorum-loss`, `etcd-rolling-restart`,
+`etcd-quorum-nightly` (quorum loss + rolling), and `all`. It never tears the
+environment down. `up` starts the long-running services only; Certwarden
+contexts run on demand through `docker compose run`.
+
+## Failure scenarios and tiers
+
+`scenarios/` holds reusable fault scenarios with per-scenario `.meta` files.
+The PR cluster core (`make test-e2e-cluster` / `drive all`) includes the fast
+`etcd-one-member-down` check: one etcd member is stopped, quorum 2 remains, a
+write-required Cycle renews, and all three APISIXes keep serving. It does not
+include quorum loss or the rolling matrix.
+
+Nightly/manual scenarios are invoked explicitly (or together through
+`drive etcd-quorum-nightly`):
+
+- `etcd-quorum-loss`: two members stop, the Cycle exits nonzero before
+  ACME/issued-copy/Admin writes, the serving Certificate remains, and restored
+  members converge on the next Cycle.
+- `etcd-rolling-restart`: each etcd member is restarted one at a time with a
+  health/quorum wait and a successful write-required Cycle after each, ending
+  with one shared serving fingerprint and a clear lock.
+
+All fault injection is external Compose `stop`/`start`/`restart`. See
+`scenarios/README.md` for metadata schema and evidence layout.
 
 ## Evidence
 

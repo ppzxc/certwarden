@@ -594,6 +594,10 @@ cw_feature_all() {
   cw_drive_one issuance cw_feature_cluster_issuance || return 1
   cw_drive_one contexts cw_feature_cluster_contexts || return 1
   cw_drive_one propagation cw_feature_cluster_propagation || return 1
+  # PR-safe fault check: one etcd member down keeps quorum 2 and serving.
+  # Quorum loss and rolling restart stay in the nightly/manual tier.
+  cw_drive_one etcd-one-member-down cw_scenario_etcd_one_member_down ||
+    return 1
 }
 
 cw_cmd_collect() {
@@ -677,6 +681,22 @@ cw_cmd_drive() {
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_propagation || _cw_cluster_drive_rc=$?
         ;;
+      etcd-one-member-down | one-member-down | quorum-one)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_one_member_down || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-quorum-loss | quorum-loss | two-members-down)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_quorum_loss || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-rolling-restart | rolling-restart | etcd-rolling)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_rolling_restart || _cw_cluster_drive_rc=$?
+        ;;
+      etcd-quorum-nightly | quorum-nightly | etcd-failure-matrix)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_etcd_quorum_nightly || _cw_cluster_drive_rc=$?
+        ;;
       *)
         cw_fail "unknown feature $_cw_cluster_drive_feature"
         _cw_cluster_drive_rc=2
@@ -690,3 +710,7 @@ cw_cmd_drive() {
   cw_manifest_write "$_cw_cluster_drive_rc" drive || true
   return "$_cw_cluster_drive_rc"
 }
+
+# Scenario modules define functions only; no fault is injected at source time.
+# shellcheck disable=SC1091
+. "$CW_E2E_CLUSTER_DIR/scenarios/etcd-quorum.sh"

@@ -21,7 +21,10 @@ Stages:
            and all three APISIX readiness checks.
   drive    Run named features without implicit teardown:
            issuance (first-issuance), contexts, propagation
-           (three-apisix-propagation), all.
+           (three-apisix-propagation), etcd-one-member-down (PR-safe),
+           etcd-quorum-loss, etcd-rolling-restart,
+           etcd-quorum-nightly (quorum loss + rolling), all.
+           all includes the PR-safe one-member check only.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.
