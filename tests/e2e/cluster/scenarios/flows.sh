@@ -59,7 +59,7 @@ cw_scenario_sigterm_active_cycle() {
     -e RENEW_THRESHOLD_DAYS=0 || return 1
   cw_scenario_assert_converged_id s20-sigterm \
     "$_cw_sc_term_domain" "$_cw_sc_term_id" "$_cw_sc_term_domain" || return 1
-  cw_scenario_snapshot_issued "$_cw_sc_term_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_term_scenario" \
     "$_cw_sc_term_id" after || return 1
   cw_scenario_record_apisix_id "$_cw_sc_term_scenario" "$_cw_sc_term_id"
   cw_assert_lock_clear || return 1
@@ -130,7 +130,7 @@ cw_scenario_sigkill_lock_lease() {
     -e RENEW_THRESHOLD_DAYS=0 || return 1
   cw_scenario_assert_converged_id s20-sigkill \
     "$_cw_sc_kill_domain" "$_cw_sc_kill_id" "$_cw_sc_kill_domain" || return 1
-  cw_scenario_snapshot_issued "$_cw_sc_kill_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_kill_scenario" \
     "$_cw_sc_kill_id" after || return 1
   cw_scenario_record_apisix_id "$_cw_sc_kill_scenario" "$_cw_sc_kill_id"
   cw_assert_lock_clear || return 1
@@ -168,7 +168,7 @@ cw_scenario_cross_node_deploy_recovery() {
     cw_scenario_cycle_wait "$_cw_sc_cross_scenario" s20-cross-a 10 || true
     return 1
   fi
-  cw_scenario_snapshot_issued "$_cw_sc_cross_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_cross_scenario" \
     "$_cw_sc_cross_id" before || return 1
   cw_scenario_assert_ssl_absent "$_cw_sc_cross_id" || return 1
   cw_scenario_cycle_running "$_cw_sc_cross_scenario" s20-cross-a || {
@@ -201,9 +201,9 @@ cw_scenario_cross_node_deploy_recovery() {
   cw_scenario_assert_converged_id s20-cross \
     "$_cw_sc_cross_domain" "$_cw_sc_cross_id" "$_cw_sc_cross_domain" ||
     return 1
-  cw_scenario_snapshot_issued "$_cw_sc_cross_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_cross_scenario" \
     "$_cw_sc_cross_id" after || return 1
-  cw_scenario_assert_issued_unchanged \
+  cw_scenario20_assert_issued_unchanged \
     "$(cw_scenario_dir "$_cw_sc_cross_scenario")/issued-before.json" \
     "$(cw_scenario_dir "$_cw_sc_cross_scenario")/issued-after.json" ||
     return 1
@@ -227,7 +227,7 @@ cw_scenario_pre_issued_failure() {
   cw_scenario_wait_issued "$_cw_sc_pre_id" 30 || return 1
   cw_scenario_assert_converged_id s20-pre-base \
     "$_cw_sc_pre_domain" "$_cw_sc_pre_id" "$_cw_sc_pre_domain" || return 1
-  cw_scenario_snapshot_issued "$_cw_sc_pre_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_pre_scenario" \
     "$_cw_sc_pre_id" before || return 1
   _cw_sc_pre_fp_before=$(cw_scenario_ssl_fingerprint \
     "$CW_E2E_APISIX1_ADMIN_PORT" "$_cw_sc_pre_id") || return 1
@@ -246,9 +246,9 @@ cw_scenario_pre_issued_failure() {
     return 1
   }
 
-  cw_scenario_snapshot_issued "$_cw_sc_pre_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_pre_scenario" \
     "$_cw_sc_pre_id" after || return 1
-  cw_scenario_assert_issued_unchanged \
+  cw_scenario20_assert_issued_unchanged \
     "$(cw_scenario_dir "$_cw_sc_pre_scenario")/issued-before.json" \
     "$(cw_scenario_dir "$_cw_sc_pre_scenario")/issued-after.json" ||
     return 1
@@ -302,7 +302,7 @@ cw_scenario_post_apisix_pre_lock_release() {
   _cw_sc_post_written_fp=$(cat \
     "$(cw_scenario_dir "$_cw_sc_post_scenario")/written-fingerprint.txt")
   [ -n "$_cw_sc_post_written_fp" ] || return 1
-  cw_scenario_snapshot_issued "$_cw_sc_post_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_post_scenario" \
     "$_cw_sc_post_id" before || return 1
   if ! cw_scenario_cycle_running "$_cw_sc_post_scenario" s20-post-a; then
     cw_fail "Cycle exited before the post-APISIX-write kill window"
@@ -352,9 +352,9 @@ cw_scenario_post_apisix_pre_lock_release() {
     cw_fail "recovery Cycle replaced the APISIX Certificate"
     return 1
   }
-  cw_scenario_snapshot_issued "$_cw_sc_post_scenario" \
+  cw_scenario20_snapshot_issued "$_cw_sc_post_scenario" \
     "$_cw_sc_post_id" after || return 1
-  cw_scenario_assert_issued_unchanged \
+  cw_scenario20_assert_issued_unchanged \
     "$(cw_scenario_dir "$_cw_sc_post_scenario")/issued-before.json" \
     "$(cw_scenario_dir "$_cw_sc_post_scenario")/issued-after.json" ||
     return 1

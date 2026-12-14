@@ -68,6 +68,22 @@ teardown() {
   done
 }
 
+@test "issue #20 helpers preserve canonical etcd quorum helper semantics" {
+  cw_scenario_event helper-order probe "canonical detail"
+  run jq -e '
+    select(.scenario == "helper-order"
+      and .action == "probe"
+      and .detail == "canonical detail")
+  ' "$CW_E2E_RUN_DIR/scenarios/events.jsonl"
+  [ "$status" -eq 0 ]
+
+  cw_scenario20_event helper-order probe '{"namespace":"issue20"}'
+  run jq -e '
+    select(.event == "probe" and .data.namespace == "issue20")
+  ' "$CW_E2E_RUN_DIR/scenarios/helper-order/events.jsonl"
+  [ "$status" -eq 0 ]
+}
+
 @test "scenario metadata assigns every #20 scenario a nightly/manual tier" {
   run jq -e '
     .issue == 20

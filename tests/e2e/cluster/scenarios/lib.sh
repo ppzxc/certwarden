@@ -3,6 +3,11 @@
 # Sourced after cluster/harness.sh. No product hooks: detached compose runs,
 # docker kill signals, read-only Admin/etcd observations, and a test-only
 # Admin proxy are the only fault-injection seams.
+#
+# Helpers whose semantics differ from #21's canonical etcd-quorum helpers use
+# the cw_scenario20_* namespace. In particular, sourcing this file after
+# etcd-quorum.sh must never replace cw_scenario_event,
+# cw_scenario_snapshot_issued, or cw_scenario_assert_issued_unchanged.
 
 CW_E2E_SCENARIO_DIR=${CW_E2E_SCENARIO_DIR:-${CW_E2E_CLUSTER_DIR:-.}/scenarios}
 
@@ -13,7 +18,7 @@ cw_scenario_dir() {
   printf '%s\n' "$_cw_sc_dir"
 }
 
-cw_scenario_event() {
+cw_scenario20_event() {
   _cw_sc_event_scenario=$1
   _cw_sc_event_name=$2
   _cw_sc_event_data=${3:-'{}'}
@@ -89,13 +94,13 @@ cw_scenario_cycle_start() {
     "certwarden-$_cw_sc_start_node" run-cycle \
     > "$_cw_sc_start_dir/$_cw_sc_start_name.container-id" \
     2> "$_cw_sc_start_dir/$_cw_sc_start_name.start.err"; then
-    cw_scenario_event "$_cw_sc_start_scenario" cycle-start-failed \
+    cw_scenario20_event "$_cw_sc_start_scenario" cycle-start-failed \
       "$(jq -cn --arg name "$_cw_sc_start_name" \
         --arg node "$_cw_sc_start_node" \
         '{name: $name, node: $node}')"
     return 1
   fi
-  cw_scenario_event "$_cw_sc_start_scenario" cycle-start \
+  cw_scenario20_event "$_cw_sc_start_scenario" cycle-start \
     "$(jq -cn --arg name "$_cw_sc_start_name" \
       --arg node "$_cw_sc_start_node" \
       --arg container "$_cw_sc_start_container" \
@@ -118,7 +123,7 @@ cw_scenario_cycle_signal() {
   _cw_sc_signal_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   printf '%s\n' "$_cw_sc_signal_at" \
     > "$_cw_sc_signal_dir/$_cw_sc_signal_name.kill-$_cw_sc_signal_signal.at"
-  cw_scenario_event "$_cw_sc_signal_scenario" cycle-signal \
+  cw_scenario20_event "$_cw_sc_signal_scenario" cycle-signal \
     "$(jq -cn --arg name "$_cw_sc_signal_name" \
       --arg signal "$_cw_sc_signal_signal" \
       --arg at "$_cw_sc_signal_at" \
@@ -154,7 +159,7 @@ cw_scenario_cycle_wait() {
     docker wait "$_cw_sc_wait_container" \
     2> "$_cw_sc_wait_dir/$_cw_sc_wait_name.wait.err") || _cw_sc_wait_rc=$?
   if [ "$_cw_sc_wait_rc" -ne 0 ]; then
-    cw_scenario_event "$_cw_sc_wait_scenario" cycle-wait-failed \
+    cw_scenario20_event "$_cw_sc_wait_scenario" cycle-wait-failed \
       "$(jq -cn --arg name "$_cw_sc_wait_name" \
         --argjson rc "$_cw_sc_wait_rc" \
         '{name: $name, wait_rc: $rc}')"
@@ -184,7 +189,7 @@ cw_scenario_cycle_wait() {
     > "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.log"
   rm -f "$_cw_sc_wait_dir/$_cw_sc_wait_name.raw.log"
   docker rm -f "$_cw_sc_wait_container" > /dev/null 2>&1 || true
-  cw_scenario_event "$_cw_sc_wait_scenario" cycle-wait \
+  cw_scenario20_event "$_cw_sc_wait_scenario" cycle-wait \
     "$(jq -cn --arg name "$_cw_sc_wait_name" \
       --argjson rc "$_cw_sc_wait_cycle_rc" \
       --arg finished_at "$_cw_sc_wait_finished" \
@@ -348,7 +353,7 @@ cw_scenario_revoke_lock_lease() {
     case $_cw_sc_revoke_out in
       *"lease not found"*) _cw_sc_revoke_rc=0 ;;
       *)
-        cw_scenario_event "$_cw_sc_revoke_scenario" lease-revoke-failed \
+        cw_scenario20_event "$_cw_sc_revoke_scenario" lease-revoke-failed \
           "$(jq -cn --arg lease "$_cw_sc_revoke_hex" \
             --arg output "$_cw_sc_revoke_out" \
             '{lease: $lease, output: $output}')"
@@ -356,7 +361,7 @@ cw_scenario_revoke_lock_lease() {
         ;;
     esac
   fi
-  cw_scenario_event "$_cw_sc_revoke_scenario" lease-revoked \
+  cw_scenario20_event "$_cw_sc_revoke_scenario" lease-revoked \
     "$(jq -cn --arg lease "$_cw_sc_revoke_hex" \
       --arg output "$_cw_sc_revoke_out" \
       '{lease: $lease, output: $output}')"
@@ -463,7 +468,7 @@ cw_scenario_expect_cycle_rc() {
   fi
 }
 
-cw_scenario_snapshot_issued() {
+cw_scenario20_snapshot_issued() {
   _cw_sc_issued_scenario=$1
   _cw_sc_issued_id=$2
   _cw_sc_issued_label=$3
@@ -516,7 +521,7 @@ cw_scenario_cleanup_id() {
       > /dev/null 2>&1 &&
       cw_scenario_assert_no_issued "$_cw_sc_cleanup_id_value" \
         > /dev/null 2>&1; then
-      cw_scenario_event "$_cw_sc_cleanup_scenario" state-cleaned \
+      cw_scenario20_event "$_cw_sc_cleanup_scenario" state-cleaned \
         "$(jq -cn --arg id "$_cw_sc_cleanup_id_value" '{id: $id}')"
       return 0
     fi
@@ -572,7 +577,7 @@ cw_scenario_proxy_start() {
     fi
     sleep 0.05
   done
-  cw_scenario_event "$_cw_sc_proxy_scenario" proxy-started \
+  cw_scenario20_event "$_cw_sc_proxy_scenario" proxy-started \
     "$(jq -cn --arg mode "$_cw_sc_proxy_mode" \
       --arg port "$(cat "$_cw_sc_proxy_port_file")" \
       --arg target_port "$_cw_sc_proxy_target_port" \
@@ -585,7 +590,7 @@ cw_scenario_proxy_release() {
   _cw_sc_release_mode=$2
   _cw_sc_release_dir=$(cw_scenario_dir "$_cw_sc_release_scenario")
   : > "$_cw_sc_release_dir/proxy-$_cw_sc_release_mode.release"
-  cw_scenario_event "$_cw_sc_release_scenario" proxy-released \
+  cw_scenario20_event "$_cw_sc_release_scenario" proxy-released \
     "$(jq -cn --arg mode "$_cw_sc_release_mode" '{mode: $mode}')"
 }
 
@@ -630,7 +635,7 @@ cw_scenario_begin() {
       simulation: $simulation, started_at: $started_at,
       simulation_note: "single-host Docker Compose simulation; not real three-host proof"}' \
     > "$_cw_sc_begin_dir/scenario.json"
-  cw_scenario_event "$CW_SCENARIO_NAME" scenario-started \
+  cw_scenario20_event "$CW_SCENARIO_NAME" scenario-started \
     "$(jq -cn --arg name "$CW_SCENARIO_NAME" '{name: $name}')"
 }
 
@@ -664,7 +669,7 @@ cw_scenario_finish() {
       result: $result, rc: $rc,
       simulation_note: "single-host Docker Compose simulation; not real three-host proof"}' \
     > "$_cw_sc_finish_dir/result.json"
-  cw_scenario_event "$CW_SCENARIO_NAME" scenario-finished \
+  cw_scenario20_event "$CW_SCENARIO_NAME" scenario-finished \
     "$(jq -cn --arg result "$_cw_sc_finish_result" \
       --argjson rc "$_cw_sc_finish_rc" \
       '{result: $result, rc: $rc}')"
@@ -745,7 +750,7 @@ cw_scenario_assert_converged_id() {
   done
 }
 
-cw_scenario_assert_issued_unchanged() {
+cw_scenario20_assert_issued_unchanged() {
   _cw_sc_unchanged_before=$1
   _cw_sc_unchanged_after=$2
   _cw_sc_unchanged_before_recorded=$(jq -r '.recorded_at // empty' \
