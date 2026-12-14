@@ -146,8 +146,9 @@ write_scenario_result() {
       | .bats == [])
   ' "$OUT/coverage.json"
   [ "$status" -eq 0 ]
-  grep -q '^| contention | passed |' "$OUT/coverage.md"
-  grep -q '^| keep | unverified |' "$OUT/coverage.md"
+  grep -q '^| contention | passed | tests/e2e_cluster_scenarios.bats |' \
+    "$OUT/coverage.md"
+  grep -q '^| keep | unverified | - |' "$OUT/coverage.md"
 }
 
 @test "Bats coverage map names existing tests for every registered scenario" {
