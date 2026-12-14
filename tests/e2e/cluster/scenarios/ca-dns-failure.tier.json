@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "scenario": "ca-dns-failure",
+  "issue": 19,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive ca-dns-failure"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "pause pebble",
+    "unpause pebble",
+    "stop challtestsrv",
+    "start challtestsrv"
+  ],
+  "assertions": [
+    "a forced renew Cycle exits non-zero while the CA or DNS dependency is down",
+    "no issued-copy, SSL resource, or lock change is written by the failed Cycle",
+    "the failed Cycle leaves exactly one issued copy and one SSL resource per APISIX",
+    "all three APISIXes keep serving the existing Certificate during the failure",
+    "the next Cycle after dependency restore succeeds and all APISIXes converge",
+    "Pebble is paused rather than restarted so its in-memory CA accounts survive",
+    "fresh failure Nodes keep stale ACME accounts from masking CA/DNS failures"
+  ]
+}

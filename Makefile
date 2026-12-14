@@ -30,6 +30,7 @@ test: $(BATS)
 	sh tests/skeleton.sh
 	sh tests/node_template.sh
 	sh tests/cluster_topology.sh
+	sh tests/cluster_scenarios.sh
 	sh tests/etcd_checksum_gate.sh
 	sh tests/makefile.sh
 	$(BATS) tests/*.bats

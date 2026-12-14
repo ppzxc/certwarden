@@ -24,8 +24,10 @@ Stages:
            issuance (first-issuance), contexts, renewal (cluster-renewal),
            propagation (three-apisix-propagation),
            etcd-one-member-down (PR-safe), etcd-quorum-loss,
-           etcd-rolling-restart, etcd-quorum-nightly, all.
-           all includes the PR-safe one-member check only.
+           etcd-rolling-restart, etcd-quorum-nightly,
+           apisix-failure, ca-dns-failure, failure-recovery, all.
+           all includes the PR core plus the PR-safe one-member check;
+           nightly/manual failure scenarios stay out of all.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.
@@ -38,6 +40,9 @@ Environment:
   CW_E2E_STATE_DIR       Run state directory (default: evidence/cluster-state).
   CW_E2E_PROJECT         Compose project (default: per-run cluster project).
   CW_E2E_*_PORT          Host port overrides for every published port.
+
+Nightly/manual scenarios (#19) are documented in scenarios/README.md and
+carry per-scenario *.tier.json metadata for #23 aggregation.
 EOF
 }
 
