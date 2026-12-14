@@ -723,6 +723,7 @@ cw_cmd_drive() {
     return 1
   fi
   if [ "${CW_E2E_STARTED:-0}" != 1 ]; then
+    # shellcheck disable=SC2153 # CW_E2E_RUN_ID is assigned by cw_run_open.
     cw_fail "run $CW_E2E_RUN_ID is not up"
     return 1
   fi
@@ -787,6 +788,32 @@ cw_cmd_drive() {
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_scenario_etcd_quorum_nightly || _cw_cluster_drive_rc=$?
         ;;
+      restart-process | cluster-restart-process | cluster-process-restart)
+        cw_drive_one cluster-restart-process \
+          cw_scenario_cluster_restart_process || _cw_cluster_drive_rc=$?
+        ;;
+      recreate-preserve | cluster-recreate-preserve)
+        cw_drive_one cluster-recreate-preserve \
+          cw_scenario_cluster_recreate_preserve || _cw_cluster_drive_rc=$?
+        ;;
+      reinit-volumes | cluster-reinit-volumes)
+        cw_drive_one cluster-reinit-volumes \
+          cw_scenario_cluster_reinit_volumes || _cw_cluster_drive_rc=$?
+        ;;
+      restart-simultaneous | cluster-restart-simultaneous | \
+        simultaneous-restart)
+        cw_drive_one cluster-restart-simultaneous \
+          cw_scenario_cluster_restart_simultaneous ||
+          _cw_cluster_drive_rc=$?
+        ;;
+      restart-ordered | cluster-restart-ordered | ordered-restart)
+        cw_drive_one cluster-restart-ordered \
+          cw_scenario_cluster_restart_ordered || _cw_cluster_drive_rc=$?
+        ;;
+      restart-matrix | cluster-restart-matrix)
+        cw_drive_one restart-matrix cw_scenario_restart_matrix ||
+          _cw_cluster_drive_rc=$?
+        ;;
       *)
         cw_fail "unknown feature $_cw_cluster_drive_feature"
         _cw_cluster_drive_rc=2
@@ -799,6 +826,106 @@ cw_cmd_drive() {
   done
   cw_manifest_write "$_cw_cluster_drive_rc" drive || true
   return "$_cw_cluster_drive_rc"
+}
+
+# One-shot restart matrix: up, doctor, drive the #23 matrix, collect, down.
+# Evidence is preserved by cw_all_exit through cw_cmd_down.
+cw_cmd_restart_matrix() {
+  CW_E2E_ALL_ACTIVE=1
+  CW_E2E_ALL_OWNS=0
+  CW_E2E_ALL_COMMAND=restart-matrix
+  export CW_E2E_ALL_ACTIVE CW_E2E_ALL_OWNS CW_E2E_ALL_COMMAND
+  trap cw_all_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  _cw_restart_matrix_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_restart_matrix_started_epoch=$(date +%s)
+  _cw_restart_matrix_rc=0
+  cw_cmd_up --new || _cw_restart_matrix_rc=$?
+  if [ "$_cw_restart_matrix_rc" -eq 0 ]; then
+    cw_doctor || _cw_restart_matrix_rc=$?
+  fi
+  if [ "$_cw_restart_matrix_rc" -eq 0 ]; then
+    cw_cmd_drive restart-matrix || _cw_restart_matrix_rc=$?
+  fi
+  if [ "${CW_E2E_ALL_OWNS:-0}" = 1 ]; then
+    cw_cmd_collect || true
+  fi
+  _cw_restart_matrix_finished_epoch=$(date +%s)
+  if [ -n "${CW_E2E_RUN_DIR:-}" ] && [ -d "$CW_E2E_RUN_DIR" ]; then
+    jq -n \
+      --arg command restart-matrix \
+      --arg started_at "$_cw_restart_matrix_started_at" \
+      --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      --argjson duration_seconds \
+      "$((_cw_restart_matrix_finished_epoch - _cw_restart_matrix_started_epoch))" \
+      --argjson timeout_seconds \
+      "${CW_E2E_RESTART_MATRIX_TIMEOUT_SECONDS:-1800}" \
+      --argjson rc "$_cw_restart_matrix_rc" \
+      '{command: $command, started_at: $started_at,
+        finished_at: $finished_at,
+        duration_seconds: $duration_seconds,
+        timeout_seconds: $timeout_seconds,
+        result: (if $rc == 0 then "success" else "failure" end),
+        rc: $rc}' > "$CW_E2E_RUN_DIR/restart-matrix-run.json"
+  fi
+  exit "$_cw_restart_matrix_rc"
+}
+
+# Nightly/manual full matrix: #18 PR core, #19 failure recovery, #20
+# interruption scenarios, #21 quorum matrix, and #23 restart matrix.
+cw_cmd_nightly() {
+  CW_E2E_ALL_ACTIVE=1
+  CW_E2E_ALL_OWNS=0
+  CW_E2E_ALL_COMMAND=nightly
+  export CW_E2E_ALL_ACTIVE CW_E2E_ALL_OWNS CW_E2E_ALL_COMMAND
+  trap cw_all_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  _cw_nightly_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_nightly_started_epoch=$(date +%s)
+  _cw_nightly_rc=0
+  cw_cmd_up --new || _cw_nightly_rc=$?
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_doctor || _cw_nightly_rc=$?
+  fi
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_cmd_drive all || _cw_nightly_rc=$?
+  fi
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_cmd_drive failure-recovery || _cw_nightly_rc=$?
+  fi
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_cmd_scenario all || _cw_nightly_rc=$?
+  fi
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_cmd_drive etcd-quorum-nightly || _cw_nightly_rc=$?
+  fi
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_cmd_drive restart-matrix || _cw_nightly_rc=$?
+  fi
+  if [ "${CW_E2E_ALL_OWNS:-0}" = 1 ]; then
+    cw_cmd_collect || true
+  fi
+  _cw_nightly_finished_epoch=$(date +%s)
+  if [ -n "${CW_E2E_RUN_DIR:-}" ] && [ -d "$CW_E2E_RUN_DIR" ]; then
+    jq -n \
+      --arg command nightly \
+      --arg started_at "$_cw_nightly_started_at" \
+      --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      --argjson duration_seconds \
+      "$((_cw_nightly_finished_epoch - _cw_nightly_started_epoch))" \
+      --argjson timeout_seconds \
+      "${CW_E2E_NIGHTLY_TIMEOUT_SECONDS:-3600}" \
+      --argjson rc "$_cw_nightly_rc" \
+      '{command: $command, started_at: $started_at,
+        finished_at: $finished_at,
+        duration_seconds: $duration_seconds,
+        timeout_seconds: $timeout_seconds,
+        result: (if $rc == 0 then "success" else "failure" end),
+        rc: $rc}' > "$CW_E2E_RUN_DIR/nightly-run.json"
+  fi
+  exit "$_cw_nightly_rc"
 }
 
 cw_cmd_scenario() {
@@ -830,6 +957,7 @@ cw_cmd_scenario() {
     return 1
   fi
   if [ "${CW_E2E_STARTED:-0}" != 1 ]; then
+    # shellcheck disable=SC2153 # CW_E2E_RUN_ID is assigned by cw_run_open.
     cw_fail "run $CW_E2E_RUN_ID is not up"
     return 1
   fi

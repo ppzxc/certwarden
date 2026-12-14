@@ -208,6 +208,27 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "manifest writes large evidence collections without argv overflow" {
+  mkdir -p "$CW_E2E_RUN_DIR/bulk" "$CW_E2E_RUN_DIR/cycles"
+  printf '0\n' > "$CW_E2E_RUN_DIR/cycles/cycle-1.rc"
+  _manifest_bulk_i=0
+  while [ "$_manifest_bulk_i" -lt 2500 ]; do
+    : > "$CW_E2E_RUN_DIR/bulk/evidence-$_manifest_bulk_i.dat"
+    _manifest_bulk_i=$((_manifest_bulk_i + 1))
+  done
+
+  cw_manifest_write 0 all
+
+  run jq -e '
+    .result == "success"
+    and (.files | length) >= 2500
+    and (.cycles | length) == 1
+    and (.files | all(.[];
+      (.path | length) > 0 and (.sha256 | length) == 64))
+  ' "$CW_E2E_RUN_DIR/manifest.json"
+  [ "$status" -eq 0 ]
+}
+
 @test "drive runs a named feature without implicit teardown" {
   CW_E2E_OWNED=1
   CW_E2E_STARTED=1

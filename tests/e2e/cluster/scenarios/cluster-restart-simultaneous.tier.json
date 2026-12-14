@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "scenario": "cluster-restart-simultaneous",
+  "script": "restart-matrix.sh",
+  "issue": 23,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 300,
+  "expected_seconds": 90,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive cluster-restart-simultaneous"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "docker compose stop etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv",
+    "docker compose up -d for the same full service set"
+  ],
+  "assertions": [
+    "all long-running services are restarted together",
+    "etcd quorum, APISIX Admin, Pebble, and challtestsrv become ready",
+    "all three Certwarden contexts run keep Cycles without ACME or SSL writes",
+    "one shared APISIX fingerprint and a clear lock remain"
+  ]
+}

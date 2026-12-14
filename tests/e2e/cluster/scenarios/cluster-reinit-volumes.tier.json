@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "scenario": "cluster-reinit-volumes",
+  "script": "restart-matrix.sh",
+  "issue": 23,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 600,
+  "expected_seconds": 120,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive cluster-reinit-volumes"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "docker compose down -v --remove-orphans",
+    "start the same run definition from empty volumes"
+  ],
+  "assertions": [
+    "old containers, volumes, SSL resource, and issued copy are gone",
+    "the next Cycle is a fresh first issuance",
+    "the serving fingerprint changes and issued recorded_at advances",
+    "etcd quorum, one shared APISIX fingerprint, and a clear lock are restored"
+  ]
+}

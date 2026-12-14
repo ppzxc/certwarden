@@ -1,0 +1,537 @@
+#!/bin/sh
+# Aggregate Bats, single-Node, single-host cluster simulation, real 3-host,
+# and Cloudflare/Let's Encrypt staging coverage from scenario metadata and
+# per-run evidence. Unexecuted entries are always "unverified", never passed.
+set -eu
+
+CW_E2E_ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
+CW_E2E_SCENARIO_DIR=$CW_E2E_ROOT/tests/e2e/cluster/scenarios
+export CW_E2E_ROOT CW_E2E_SCENARIO_DIR
+
+fail() {
+  printf 'coverage: %s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  cat << 'EOF'
+Usage: tests/e2e/coverage.sh [options]
+
+Options:
+  --evidence-root DIR    Evidence root (default: $CW_E2E_EVIDENCE_ROOT or
+                         .e2e-evidence).
+  --output-dir DIR       Report directory (default: EVIDENCE_ROOT/coverage).
+  --single-run DIR       Explicit single-Node run directory.
+  --cluster-run DIR      Explicit cluster run directory.
+  --bats-result FILE     Bats result: "success"/"failure" or JSON .result.
+  --tier NAME            Workflow tier (default: nightly).
+  --timeout-seconds N    Workflow timeout recorded in the report.
+  --duration-seconds N   Workflow duration recorded in the report.
+  --started-at ISO       Workflow start time.
+  --finished-at ISO      Workflow finish time.
+  -h, --help             Show this help.
+
+Scenario metadata inputs:
+  - issue #18 PR registration: scenarios/pr-registration.json
+  - issue #19 per-scenario *.tier.json
+  - issue #20 metadata.json plus per-scenario *.tier.json
+  - issue #21 per-scenario *.meta
+  - issue #23 per-scenario *.tier.json
+EOF
+}
+
+evidence_root=${CW_E2E_EVIDENCE_ROOT:-$CW_E2E_ROOT/.e2e-evidence}
+output_dir=
+single_run=
+cluster_run=
+bats_result_file=
+workflow_tier=nightly
+timeout_seconds=0
+duration_seconds=0
+started_at=
+finished_at=
+
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --evidence-root)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      evidence_root=$2
+      shift 2
+      ;;
+    --output-dir)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      output_dir=$2
+      shift 2
+      ;;
+    --single-run)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      single_run=$2
+      shift 2
+      ;;
+    --cluster-run)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      cluster_run=$2
+      shift 2
+      ;;
+    --bats-result)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      bats_result_file=$2
+      shift 2
+      ;;
+    --tier)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      workflow_tier=$2
+      shift 2
+      ;;
+    --timeout-seconds)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      timeout_seconds=$2
+      shift 2
+      ;;
+    --duration-seconds)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      duration_seconds=$2
+      shift 2
+      ;;
+    --started-at)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      started_at=$2
+      shift 2
+      ;;
+    --finished-at)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      finished_at=$2
+      shift 2
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      fail "unknown option $1"
+      ;;
+  esac
+done
+
+case $timeout_seconds in
+  '' | *[!0-9]*) fail "--timeout-seconds must be a non-negative integer" ;;
+esac
+case $duration_seconds in
+  '' | *[!0-9]*) fail "--duration-seconds must be a non-negative integer" ;;
+esac
+[ -n "$output_dir" ] || output_dir=$evidence_root/coverage
+mkdir -p "$output_dir"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+cw_coverage_resolve_run() {
+  _cw_resolve_root=$1
+  _cw_resolve_pointer=$2
+  _cw_resolve_explicit=$3
+  if [ -n "$_cw_resolve_explicit" ]; then
+    [ -d "$_cw_resolve_explicit" ] || return 1
+    printf '%s\n' "$_cw_resolve_explicit"
+    return 0
+  fi
+  [ -f "$_cw_resolve_root/$_cw_resolve_pointer" ] || return 0
+  _cw_resolve_path=$(cat "$_cw_resolve_root/$_cw_resolve_pointer" \
+    2> /dev/null || true)
+  if [ -n "$_cw_resolve_path" ] && [ -d "$_cw_resolve_path" ]; then
+    printf '%s\n' "$_cw_resolve_path"
+  elif [ -n "$_cw_resolve_path" ] &&
+    [ -d "$_cw_resolve_root/$(basename "$_cw_resolve_path")" ]; then
+    printf '%s\n' "$_cw_resolve_root/$(basename "$_cw_resolve_path")"
+  fi
+}
+
+# Result, evidence path, duration, and timeout for one registered scenario.
+cw_coverage_scenario_result() {
+  _cw_result_run=$1
+  _cw_result_name=$2
+  _cw_result=unverified
+  _cw_result_evidence=
+  _cw_result_duration=
+  _cw_result_timeout=
+  if [ -n "$_cw_result_run" ]; then
+    _cw_result_file=
+    if [ -f "$_cw_result_run/scenarios/$_cw_result_name/result.json" ]; then
+      # Some scenarios (contention, keep, renewal) write a scenario-specific
+      # result without a top-level result/rc. Fall back to the feature file.
+      _cw_result_candidate=$(jq -r '
+        if (.result // "") != "" then .result
+        elif (.rc // null) != null then
+          (if .rc == 0 then "success" else "failure" end)
+        else "" end
+      ' "$_cw_result_run/scenarios/$_cw_result_name/result.json" \
+        2> /dev/null || true)
+      if [ -n "$_cw_result_candidate" ]; then
+        _cw_result_file=$_cw_result_run/scenarios/$_cw_result_name/result.json
+        _cw_result_evidence=scenarios/$_cw_result_name/result.json
+      fi
+    fi
+    if [ -z "$_cw_result_file" ] &&
+      [ -f "$_cw_result_run/features/$_cw_result_name.json" ]; then
+      _cw_result_file=$_cw_result_run/features/$_cw_result_name.json
+      _cw_result_evidence=features/$_cw_result_name.json
+    fi
+    if [ -n "$_cw_result_file" ]; then
+      _cw_result_raw=$(jq -r '
+        if (.result // "") != "" then .result
+        elif (.rc // null) != null then
+          (if .rc == 0 then "success" else "failure" end)
+        else "unknown" end
+      ' "$_cw_result_file" 2> /dev/null || printf 'unknown')
+      case $_cw_result_raw in
+        success | passed) _cw_result=passed ;;
+        failure | failed) _cw_result=failed ;;
+        *) _cw_result=unverified ;;
+      esac
+      _cw_result_duration=$(jq -r '.duration_seconds // empty' \
+        "$_cw_result_file" 2> /dev/null || true)
+      _cw_result_timeout=$(jq -r '.timeout_seconds // empty' \
+        "$_cw_result_file" 2> /dev/null || true)
+    fi
+  fi
+  printf '%s\t%s\t%s\t%s\n' \
+    "$_cw_result" \
+    "$_cw_result_evidence" \
+    "$_cw_result_duration" \
+    "$_cw_result_timeout"
+}
+
+single_run=$(cw_coverage_resolve_run \
+  "$evidence_root" current "$single_run" || true)
+cluster_run=$(cw_coverage_resolve_run \
+  "$evidence_root" cluster-current "$cluster_run" || true)
+
+# Merge metadata sources. Later non-empty values win, so #20 metadata
+# timeouts survive alongside #20 per-scenario tier entrypoints.
+: > "$tmp/raw.jsonl"
+if [ -f "$CW_E2E_SCENARIO_DIR/metadata.json" ]; then
+  jq -c '.scenarios[] | {
+    name: .name,
+    issue: 20,
+    tier: .tier,
+    manual: (.tier == "manual"),
+    entrypoint: ("sh tests/e2e/cluster/run.sh scenario " + .name),
+    timeout_seconds: .timeout_seconds,
+    expected_seconds: .expected_seconds,
+    timing_sensitive: .timing_sensitive,
+    description: .description,
+    source: "metadata"
+  }' "$CW_E2E_SCENARIO_DIR/metadata.json" >> "$tmp/raw.jsonl"
+fi
+for _cw_tier_file in "$CW_E2E_SCENARIO_DIR"/*.tier.json; do
+  [ -f "$_cw_tier_file" ] || continue
+  jq -c '{
+    name: .scenario,
+    issue: .issue,
+    tier: .tier,
+    manual: .manual,
+    entrypoint: (.entrypoints[0] // ""),
+    topology: .topology,
+    simulation: .simulation,
+    description: (.description // ""),
+    source: "tier"
+  }
+  + (if .timeout_seconds then {timeout_seconds: .timeout_seconds} else {} end)
+  + (if .expected_seconds then {expected_seconds: .expected_seconds} else {} end)
+  + (if .scenarios then {members: .scenarios} else {} end)' \
+    "$_cw_tier_file" >> "$tmp/raw.jsonl"
+done
+for _cw_meta_file in "$CW_E2E_SCENARIO_DIR"/*.meta; do
+  [ -f "$_cw_meta_file" ] || continue
+  _cw_meta_name=
+  _cw_meta_tier=
+  _cw_meta_manual=
+  _cw_meta_drive=
+  _cw_meta_topology=
+  _cw_meta_description=
+  while IFS='=' read -r _cw_meta_key _cw_meta_value; do
+    case $_cw_meta_key in
+      name) _cw_meta_name=$_cw_meta_value ;;
+      tier) _cw_meta_tier=$_cw_meta_value ;;
+      manual) _cw_meta_manual=$_cw_meta_value ;;
+      drive) _cw_meta_drive=$_cw_meta_value ;;
+      topology) _cw_meta_topology=$_cw_meta_value ;;
+      description) _cw_meta_description=$_cw_meta_value ;;
+    esac
+  done < "$_cw_meta_file"
+  [ -n "$_cw_meta_name" ] || continue
+  jq -n \
+    --arg name "$_cw_meta_name" \
+    --arg tier "$_cw_meta_tier" \
+    --arg manual "$_cw_meta_manual" \
+    --arg drive "$_cw_meta_drive" \
+    --arg topology "$_cw_meta_topology" \
+    --arg description "$_cw_meta_description" \
+    '{name: $name, issue: 21, tier: $tier,
+      manual: ($manual == "true"),
+      entrypoint: ("sh tests/e2e/cluster/run.sh drive " + $drive),
+      topology: $topology, simulation: true,
+      description: $description, source: "meta"}' \
+    >> "$tmp/raw.jsonl"
+done
+if [ -f "$CW_E2E_SCENARIO_DIR/pr-registration.json" ]; then
+  jq -c '. as $registration | .scenarios[] | {
+    name: .name,
+    issue: (.issue // $registration.issue),
+    tier: $registration.tier,
+    manual: true,
+    entrypoint: $registration.entrypoint,
+    drive: .drive,
+    topology: $registration.topology,
+    simulation: $registration.simulation,
+    description: .description,
+    source: "pr-registration"
+  }' "$CW_E2E_SCENARIO_DIR/pr-registration.json" >> "$tmp/raw.jsonl"
+fi
+
+jq -s '
+  [group_by(.name)[]
+    | map(with_entries(select(.value != null and .value != "")))
+    | add]
+  | sort_by(.issue, .name)
+' "$tmp/raw.jsonl" > "$tmp/merged.json"
+
+: > "$tmp/cluster-scenarios.jsonl"
+jq -c '.[]' "$tmp/merged.json" | while IFS= read -r _cw_scenario; do
+  _cw_name=$(printf '%s' "$_cw_scenario" | jq -r '.name')
+  _cw_result_line=$(cw_coverage_scenario_result "$cluster_run" "$_cw_name")
+  _cw_result=$(printf '%s' "$_cw_result_line" | cut -f1)
+  _cw_evidence=$(printf '%s' "$_cw_result_line" | cut -f2)
+  _cw_duration=$(printf '%s' "$_cw_result_line" | cut -f3)
+  _cw_timeout=$(printf '%s' "$_cw_result_line" | cut -f4)
+  _cw_duration_json=null
+  _cw_timeout_json=null
+  case $_cw_duration in
+    '' | *[!0-9]*) ;;
+    *) _cw_duration_json=$_cw_duration ;;
+  esac
+  case $_cw_timeout in
+    '' | *[!0-9]*) ;;
+    *) _cw_timeout_json=$_cw_timeout ;;
+  esac
+  printf '%s' "$_cw_scenario" | jq -c \
+    --arg layer single-host-cluster-simulation \
+    --arg result "$_cw_result" \
+    --arg evidence "$_cw_evidence" \
+    --argjson result_duration "$_cw_duration_json" \
+    --argjson result_timeout "$_cw_timeout_json" \
+    '. + {
+      layer: $layer,
+      result: $result,
+      evidence: $evidence,
+      duration_seconds: (.duration_seconds // $result_duration),
+      timeout_seconds: (.timeout_seconds // $result_timeout)
+    }' >> "$tmp/cluster-scenarios.jsonl"
+done
+jq -s '.' "$tmp/cluster-scenarios.jsonl" > "$tmp/cluster-scenarios.json"
+
+: > "$tmp/single-scenarios.jsonl"
+while IFS='|' read -r _cw_single_name _cw_single_issue \
+  _cw_single_description
+do
+  [ -n "$_cw_single_name" ] || continue
+  _cw_single_line=$(cw_coverage_scenario_result \
+    "$single_run" "$_cw_single_name")
+  _cw_single_result=$(printf '%s' "$_cw_single_line" | cut -f1)
+  _cw_single_evidence=$(printf '%s' "$_cw_single_line" | cut -f2)
+  _cw_single_duration=$(printf '%s' "$_cw_single_line" | cut -f3)
+  _cw_single_duration_json=null
+  case $_cw_single_duration in
+    '' | *[!0-9]*) ;;
+    *) _cw_single_duration_json=$_cw_single_duration ;;
+  esac
+  jq -n \
+    --arg name "$_cw_single_name" \
+    --argjson issue "$_cw_single_issue" \
+    --arg description "$_cw_single_description" \
+    --arg result "$_cw_single_result" \
+    --arg evidence "$_cw_single_evidence" \
+    --argjson duration "$_cw_single_duration_json" \
+    '{name: $name, issue: $issue, tier: "pr", manual: true,
+      layer: "single-node",
+      entrypoint: ("sh tests/e2e/run.sh drive " + $name),
+      description: $description, result: $result,
+      evidence: $evidence, duration_seconds: $duration,
+      timeout_seconds: null}' >> "$tmp/single-scenarios.jsonl"
+done << 'EOF'
+issuance|15|Empty state becomes one Pebble-issued Certificate served for the whole Domain set.
+renewal|15|The next due Cycle replaces the serving Certificate and fingerprint.
+keep|17|A non-due Cycle performs no ACME call and no SSL write.
+recovery|15|Deploy-only recovery converges APISIX without ACME after a write failure.
+restart-process|17|Process restart keeps containers, volumes, Certificate, issued copy, and SSL resource.
+recreate-preserve|17|Forced container recreation changes container IDs but preserves volumes and state.
+reinit-volumes|17|Volume deletion starts empty and performs a fresh first issuance.
+EOF
+jq -s '.' "$tmp/single-scenarios.jsonl" > "$tmp/single-scenarios.json"
+
+bats_executed=false
+bats_result=unverified
+bats_evidence=
+if [ -n "$bats_result_file" ] && [ -f "$bats_result_file" ]; then
+  bats_evidence=$bats_result_file
+  if jq -e . "$bats_result_file" > /dev/null 2>&1; then
+    _cw_bats_raw=$(jq -r '.result // empty' "$bats_result_file")
+  else
+    _cw_bats_raw=$(tr -d '[:space:]' < "$bats_result_file")
+  fi
+  case $_cw_bats_raw in
+    success | passed)
+      bats_executed=true
+      bats_result=passed
+      ;;
+    failure | failed)
+      bats_executed=true
+      bats_result=failed
+      ;;
+  esac
+fi
+
+[ -n "$started_at" ] || started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+[ -n "$finished_at" ] || finished_at=$started_at
+
+jq -n \
+  --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --arg tier "$workflow_tier" \
+  --arg started_at "$started_at" \
+  --arg finished_at "$finished_at" \
+  --argjson timeout_seconds "$timeout_seconds" \
+  --argjson duration_seconds "$duration_seconds" \
+  --arg single_run "$single_run" \
+  --arg cluster_run "$cluster_run" \
+  --argjson bats_executed "$bats_executed" \
+  --arg bats_result "$bats_result" \
+  --arg bats_evidence "$bats_evidence" \
+  --slurpfile cluster "$tmp/cluster-scenarios.json" \
+  --slurpfile single "$tmp/single-scenarios.json" \
+  '
+    def summarize($list):
+      {
+        registered: ($list | length),
+        executed: ([$list[] | select(.result != "unverified")] | length),
+        passed: ([$list[] | select(.result == "passed")] | length),
+        failed: ([$list[] | select(.result == "failed")] | length),
+        unverified: ([$list[] | select(.result == "unverified")] | length),
+        result: (
+          if any($list[]; .result == "failed") then "failed"
+          elif ($list | length) > 0
+            and all($list[]; .result == "passed") then "passed"
+          else "unverified"
+          end
+        )
+      };
+    ($cluster[0] // []) as $cluster_scenarios
+    | ($single[0] // []) as $single_scenarios
+    | ($cluster_scenarios + $single_scenarios) as $all
+    | {
+        schema: 1,
+        generated_at: $generated_at,
+        workflow: {
+          tier: $tier,
+          started_at: $started_at,
+          finished_at: $finished_at,
+          duration_seconds: $duration_seconds,
+          timeout_seconds: $timeout_seconds
+        },
+        runs: {
+          single_node: {
+            path: $single_run,
+            present: (($single_run | length) > 0)
+          },
+          single_host_cluster_simulation: {
+            path: $cluster_run,
+            present: (($cluster_run | length) > 0)
+          }
+        },
+        tiers: {
+          bats: {
+            name: "Bats (ACME-free branch/contract tests)",
+            executed: $bats_executed,
+            result: $bats_result,
+            evidence: $bats_evidence
+          },
+          single_node: ({
+            name: "Single Node",
+            run: $single_run
+          } + summarize($single_scenarios)),
+          single_host_cluster_simulation: ({
+            name: "Single-host cluster simulation",
+            run: $cluster_run
+          } + summarize($cluster_scenarios)),
+          real_3_host: {
+            name: "Real 3-host",
+            executed: false,
+            result: "unverified",
+            reason: "blocked: no production cluster deployment definition; single-host simulation is not real three-host proof"
+          },
+          cloudflare_le_staging: {
+            name: "Cloudflare / Let'\''s Encrypt staging",
+            executed: false,
+            result: "unverified",
+            reason: "manual gate: requires Cloudflare credentials, public DNS, and Let'\''s Encrypt staging access"
+          }
+        },
+        pr: summarize([$all[] | select(.tier == "pr")]),
+        nightly: summarize([
+          $all[] | select(.tier == "nightly" or .tier == "manual")
+        ]),
+        scenarios: $all
+      }
+  ' > "$output_dir/coverage.json"
+
+{
+  printf '# E2E coverage report\n\n'
+  printf 'Generated: %s\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf 'Workflow tier: **%s**  \n' "$workflow_tier"
+  printf 'Duration: **%ss**  \n' "$duration_seconds"
+  printf 'Timeout: **%ss**  \n' "$timeout_seconds"
+  printf 'Single-Node run: %s  \n' "${single_run:-unexecuted}"
+  printf 'Cluster run: %s\n\n' "${cluster_run:-unexecuted}"
+  printf 'Unexecuted entries are **unverified**, never passed. '
+  printf 'The single-host cluster simulation is not real three-host proof.\n\n'
+
+  printf '## Tier summary\n\n'
+  printf '| Tier | Executed | Result | Evidence / reason |\n'
+  printf '| --- | --- | --- | --- |\n'
+  jq -r '
+    .tiers
+    | "| Bats (ACME-free) | \(.bats.executed) | \(.bats.result) | \(.bats.evidence // "-") |",
+      "| Single Node | \(.single_node.result != "unverified") | \(.single_node.result) | \(.single_node.run // "-") |",
+      "| Single-host cluster simulation | \(.single_host_cluster_simulation.result != "unverified") | \(.single_host_cluster_simulation.result) | \(.single_host_cluster_simulation.run // "-") |",
+      "| Real 3-host | false | unverified | \(.real_3_host.reason) |",
+      "| Cloudflare / Let'\''s Encrypt staging | false | unverified | \(.cloudflare_le_staging.reason) |"
+  ' "$output_dir/coverage.json"
+  printf '\n'
+
+  printf '## PR tier scenarios\n\n'
+  printf '| Scenario | Issue | Layer | Entry point | Result | Duration (s) | Timeout (s) | Evidence |\n'
+  printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+  jq -r '.scenarios[] | select(.tier == "pr") |
+    "| \(.name) | \(.issue) | \(.layer) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$output_dir/coverage.json"
+  printf '\n'
+
+  printf '## Nightly / manual tier scenarios\n\n'
+  printf '| Scenario | Issue | Tier | Entry point | Result | Duration (s) | Timeout (s) | Evidence |\n'
+  printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+  jq -r '.scenarios[] | select(.tier == "nightly" or .tier == "manual") |
+    "| \(.name) | \(.issue) | \(.tier) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$output_dir/coverage.json"
+  printf '\n'
+
+  printf '## Coverage matrix\n\n'
+  printf '| Scenario | Bats | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / LE staging |\n'
+  printf '| --- | --- | --- | --- | --- | --- |\n'
+  jq -r '.scenarios[] |
+    "| \(.name) | unverified | "
+    + (if .layer == "single-node" then .result else "unverified" end)
+    + " | "
+    + (if .layer == "single-host-cluster-simulation" then .result else "unverified" end)
+    + " | unverified | unverified |"' "$output_dir/coverage.json"
+  printf '\n'
+} > "$output_dir/coverage.md"
+
+printf 'coverage report: %s\n' "$output_dir/coverage.json"
+printf 'coverage summary: %s\n' "$output_dir/coverage.md"

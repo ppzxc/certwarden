@@ -111,3 +111,26 @@ Nightly/manual scenarios (`etcd-quorum-loss`, `etcd-rolling-restart`) are
 separate `drive` entries with per-scenario `.meta` tier files; they are not in
 the PR path. Scenario modules record per-Node rc/log roles, before/after
 fingerprints, issued metadata, and lock state.
+
+## Nightly matrix and coverage
+
+The unified `.github/workflows/e2e-nightly.yml` runs on a schedule and via
+`workflow_dispatch`. It runs Bats, single-Node E2E, the full #18-#21 cluster
+failure matrix, and the #23 restart matrix, then always uploads per-tier
+evidence and a coverage report. It is the only nightly/manual workflow; do
+not add per-ticket workflows.
+
+Local equivalents:
+
+```sh
+make test-e2e-cluster-nightly   # full #18-#23 cluster matrix
+make test-e2e-cluster-restart   # #23 restart matrix only
+make test-e2e-coverage          # coverage.json + coverage.md
+```
+
+`tests/e2e/coverage.sh` consumes the PR registration, #19/#20/#23
+`*.tier.json`, #20 `metadata.json`, #21 `*.meta`, and the current run
+evidence. The report separates Bats, single Node, single-host cluster
+simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
+entries are `unverified`, never `passed`; PR and nightly/manual tiers are
+listed separately with duration and timeout.

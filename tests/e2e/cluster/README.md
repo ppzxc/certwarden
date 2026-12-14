@@ -200,3 +200,49 @@ Scenario evidence is under `<run>/scenarios/<name>/`:
 `topology: single-host-3-node-simulation`. The private-key scan applies to
 scenario evidence too. `down` removes only the run's Compose project and
 preserves this evidence.
+
+## Restart matrix and nightly/manual workflow (#23)
+
+The #23 matrix is the single owner of cluster restart coverage. It is
+available as `drive restart-matrix` (or the one-shot `run.sh restart-matrix`)
+and is also part of `run.sh nightly` / `make test-e2e-cluster-nightly`.
+
+| Scenario | Tier | Lifecycle operation | Proves |
+| --- | --- | --- | --- |
+| `cluster-restart-process` | nightly/manual | `docker compose restart` etcd and APISIX | Container IDs and volumes stay; issued copy, SSL resource, and fingerprint survive; keep Cycle does no ACME |
+| `cluster-recreate-preserve` | nightly/manual | `docker compose up -d --force-recreate` | Every etcd/APISIX container is replaced while volumes and issuance state survive; keep Cycle does no ACME |
+| `cluster-restart-simultaneous` | nightly/manual | Stop the full stack, then start all services together | etcd quorum, APISIX, Pebble, and challtestsrv become ready; all three Certwarden contexts converge |
+| `cluster-restart-ordered` | nightly/manual | Stop all, start etcd and wait for quorum, start APISIX, then run Certwardens | Dependency-ordered restart reaches the same final state |
+| `cluster-reinit-volumes` | nightly/manual | `docker compose down -v --remove-orphans`, then start again | Empty state, fresh first issuance, new fingerprint and later `recorded_at` |
+
+Each restart scenario writes `scenarios/<name>/result.json` with
+`duration_seconds`, `timeout_seconds`, and its `before`/`after` snapshots.
+`scenarios/restart-matrix.tier.json` is the aggregate registration; each
+scenario also has a `*.tier.json` with `script: restart-matrix.sh`, the
+shared implementation module. `cluster-reinit-volumes` runs last in the
+matrix because it intentionally destroys the run's disposable volumes.
+
+The unified workflow `.github/workflows/e2e-nightly.yml` runs on a schedule
+and `workflow_dispatch`. It runs Bats, single-Node E2E, the #18 PR core,
+#19 `failure-recovery`, #20 `scenario all`, #21 `etcd-quorum-nightly`, and
+#23 `restart-matrix`. It always uploads per-tier evidence and a coverage
+report. There is no per-ticket workflow.
+
+## Coverage report
+
+`tests/e2e/coverage.sh` consumes `pr-registration.json`, #19/#20/#23
+`*.tier.json`, #20 `metadata.json`, and #21 `*.meta` plus the current run
+evidence. It writes `coverage.json` and `coverage.md`:
+
+```sh
+sh tests/e2e/coverage.sh \
+  --evidence-root /tmp/opencode/certwarden-spec14/evidence-23 \
+  --output-dir /tmp/opencode/certwarden-spec14/evidence-23/coverage \
+  --tier nightly --duration-seconds 1234 --timeout-seconds 5400
+```
+
+The report separates Bats, single Node, single-host cluster simulation, real
+3-host, and Cloudflare/Let's Encrypt staging. Unexecuted scenarios are
+`unverified`, never `passed`. PR and nightly/manual scenarios are listed
+separately, with duration and timeout. `make test-e2e-coverage` runs the
+aggregator against the default evidence root.

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "scenario": "cluster-restart-ordered",
+  "script": "restart-matrix.sh",
+  "issue": 23,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 300,
+  "expected_seconds": 90,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive cluster-restart-ordered"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "docker compose stop for the full stack",
+    "start etcd1 etcd2 etcd3 and wait for quorum",
+    "start apisix1 apisix2 apisix3 and wait for Admin readiness",
+    "run Certwarden Cycles after APISIX is ready"
+  ],
+  "assertions": [
+    "etcd quorum is reached before APISIX starts",
+    "all APISIX Admin endpoints are ready before Certwarden Cycles",
+    "all three Certwarden contexts converge without ACME or SSL writes",
+    "one shared APISIX fingerprint and a clear lock remain"
+  ]
+}

@@ -61,7 +61,9 @@ done
 for metadata in "$scenario_dir"/*.tier.json; do
   [ -f "$metadata" ] || continue
   name=$(basename "$metadata" .tier.json)
-  [ -f "$scenario_dir/$name.sh" ] ||
+  script=$(jq -r '.script // empty' "$metadata")
+  [ -n "$script" ] || script=$name.sh
+  [ -f "$scenario_dir/$script" ] ||
     fail "$metadata has no matching scenario script"
 done
 

@@ -18,7 +18,9 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 cp Makefile "$tmp/Makefile" 2> /dev/null || fail "Makefile is missing"
 
 make -C "$tmp" help > "$tmp/help.out" 2>&1 || fail "make help failed"
-for target in help lint test test-image test-e2e test-e2e-cluster ci clean; do
+for target in help lint test test-image test-e2e test-e2e-cluster \
+  test-e2e-cluster-restart test-e2e-cluster-nightly test-e2e-coverage \
+  ci clean; do
   grep -q "make $target" "$tmp/help.out" ||
     fail "make help does not document make $target"
 done
@@ -60,6 +62,7 @@ for script in \
   tests/image_pin.sh \
   tests/e2e/run.sh \
   tests/e2e/cluster/run.sh \
+  tests/e2e/coverage.sh \
   .cache/bats-core/bin/bats
 do
   cw_make_stub "$script"
@@ -102,6 +105,27 @@ printf '%s\n' 'lint.sh' "$test_sequence" 'image_pin.sh' 'run.sh' \
 make -C "$tmp" ci > "$tmp/ci.out" 2>&1 || fail "make ci failed"
 diff -u "$tmp/ci.expected" "$MAKEFILE_TEST_LOG" > "$tmp/ci.diff" ||
   fail "make ci ran an unexpected command sequence"
+
+: > "$MAKEFILE_TEST_LOG"
+printf 'run.sh restart-matrix\n' > "$tmp/restart.expected"
+make -C "$tmp" test-e2e-cluster-restart > "$tmp/restart.out" 2>&1 ||
+  fail "make test-e2e-cluster-restart failed"
+diff -u "$tmp/restart.expected" "$MAKEFILE_TEST_LOG" > "$tmp/restart.diff" ||
+  fail "make test-e2e-cluster-restart ran an unexpected command"
+
+: > "$MAKEFILE_TEST_LOG"
+printf 'run.sh nightly\n' > "$tmp/nightly.expected"
+make -C "$tmp" test-e2e-cluster-nightly > "$tmp/nightly.out" 2>&1 ||
+  fail "make test-e2e-cluster-nightly failed"
+diff -u "$tmp/nightly.expected" "$MAKEFILE_TEST_LOG" > "$tmp/nightly.diff" ||
+  fail "make test-e2e-cluster-nightly ran an unexpected command"
+
+: > "$MAKEFILE_TEST_LOG"
+printf 'coverage.sh\n' > "$tmp/coverage.expected"
+make -C "$tmp" test-e2e-coverage > "$tmp/coverage.out" 2>&1 ||
+  fail "make test-e2e-coverage failed"
+diff -u "$tmp/coverage.expected" "$MAKEFILE_TEST_LOG" > "$tmp/coverage.diff" ||
+  fail "make test-e2e-coverage ran an unexpected command"
 
 : > "$MAKEFILE_TEST_LOG"
 printf 'lint.sh\n' > "$tmp/ci-failure.expected"
