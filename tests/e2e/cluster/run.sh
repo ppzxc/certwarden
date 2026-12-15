@@ -46,9 +46,13 @@ Stages:
   all      up, doctor, drive all, collect, down (default).
 
 Environment:
-  CW_E2E_RUN_ID          Name a new run directory (existing non-empty
-                         directories are rejected for new attempts).
-  CW_E2E_RUN_DIR         Use an explicit evidence directory.
+  CW_E2E_RUN_ID          Name a new run directory for staged `up` (existing
+                         non-empty directories are rejected for new attempts).
+                         `all`, `nightly`, and `restart-matrix` use `up --new`
+                         and automatically generate a new ID.
+  CW_E2E_RUN_DIR         Use an explicit evidence directory for staged `up`;
+                         `all`, `nightly`, and `restart-matrix` clear it and
+                         use an automatic new directory.
   CW_E2E_EVIDENCE_ROOT   Evidence root (default: .e2e-evidence).
   CW_E2E_STATE_DIR       Run state directory (default: evidence/cluster-state).
   CW_E2E_PROJECT         Compose project (default: per-run cluster project).

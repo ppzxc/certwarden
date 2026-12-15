@@ -56,7 +56,9 @@ cw_scenario_restart_snapshot() {
         '. + {($service): $id}')
   done
 
-  _cw_restart_snap_volumes=$(cw_project_volumes |
+  _cw_restart_snap_volumes_names=$(cw_project_volumes) || return 1
+  _cw_restart_snap_volumes=$(printf '%s\n' \
+    "$_cw_restart_snap_volumes_names" |
     jq -Rsc 'split("\n") | map(select(length > 0))')
   _cw_restart_snap_lock=false
   if cw_assert_lock_clear; then

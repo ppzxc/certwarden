@@ -745,7 +745,9 @@ c" ]
 }
 
 @test "cluster domain cleanup refuses delete when issued read fails" {
-  cw_cluster_admin_request_for() { printf '{"list":[]}\n'; }
+  cw_cluster_admin_request_for() {
+    printf '{"list":[{"value":{"id":"1"}}]}\n'
+  }
   cw_etcdctl() { return 1; }
   cw_cluster_admin_delete_for() {
     : >"$BATS_TEST_TMPDIR/cluster-delete-called"
@@ -754,6 +756,26 @@ c" ]
 
   run cw_scenario_cluster_domain_state_cleanup
 
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/cluster-delete-called" ]
+}
+
+@test "domain cleanup rejects an unparseable SSL list before deleting" {
+  cw_admin_request() { printf 'not-json\n'; }
+  cw_admin_delete_status() {
+    : >"$BATS_TEST_TMPDIR/single-delete-called"
+    printf '200\n'
+  }
+  run cw_domain_state_cleanup
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/single-delete-called" ]
+
+  cw_cluster_admin_request_for() { printf '{"unexpected":true}\n'; }
+  cw_cluster_admin_delete_for() {
+    : >"$BATS_TEST_TMPDIR/cluster-delete-called"
+    printf '200\n'
+  }
+  run cw_scenario_cluster_domain_state_cleanup
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/cluster-delete-called" ]
 }

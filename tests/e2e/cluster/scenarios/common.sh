@@ -15,7 +15,9 @@ cw_scenario_init() {
   _cw_scenario_init_dir=$(cw_scenario_path "$_cw_scenario_init_name")
   mkdir -p "$_cw_scenario_init_dir/serving" \
     "$_cw_scenario_init_dir/dependencies" \
-    "$_cw_scenario_init_dir/state"
+    "$_cw_scenario_init_dir/state" || return 1
+  rm -f "$_cw_scenario_init_dir/result.json" \
+    "$CW_E2E_RUN_DIR/features/$_cw_scenario_init_name.json"
   jq -n \
     --arg scenario "$_cw_scenario_init_name" \
     --arg started_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

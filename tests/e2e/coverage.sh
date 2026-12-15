@@ -24,6 +24,8 @@ Options:
   --single-run DIR       Explicit single-Node run directory.
   --cluster-run DIR      Explicit cluster run directory.
   --bats-result FILE     Bats result: "success"/"failure" or JSON .result.
+  --single-result FILE   Single-node job result: "success"/"failure" or JSON .result.
+  --cluster-result FILE  Cluster job result: "success"/"failure" or JSON .result.
   --nightly-result FILE  Generator result: "success"/"failure" or JSON .result.
   --bats-coverage FILE   Per-scenario Bats ownership map
                          (default: tests/e2e/bats-coverage.json).
@@ -49,6 +51,8 @@ output_dir=
 single_run=
 cluster_run=
 bats_result_file=
+single_result_file=
+cluster_result_file=
 nightly_result_file=
 bats_coverage_file=$CW_E2E_ROOT/tests/e2e/bats-coverage.json
 workflow_tier=nightly
@@ -82,6 +86,16 @@ while [ "$#" -gt 0 ]; do
     --bats-result)
       [ "$#" -ge 2 ] || fail "$1 requires a value"
       bats_result_file=$2
+      shift 2
+      ;;
+    --single-result)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      single_result_file=$2
+      shift 2
+      ;;
+    --cluster-result)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      cluster_result_file=$2
       shift 2
       ;;
     --nightly-result)
@@ -305,26 +319,65 @@ cw_coverage_run_completion() {
   fi
   _cw_completion_result=missing
   _cw_completion_exit=
+  _cw_completion_command=missing
   if [ -f "$_cw_completion_run/manifest.json" ]; then
     _cw_completion_result=$(jq -r '.result // "unknown"' \
       "$_cw_completion_run/manifest.json" 2> /dev/null || printf 'invalid')
     _cw_completion_exit=$(jq -r \
       'if .exit_code == null then "" else (.exit_code | tostring) end' \
       "$_cw_completion_run/manifest.json" 2> /dev/null || true)
+    _cw_completion_command=$(jq -r '.command // "missing"' \
+      "$_cw_completion_run/manifest.json" 2> /dev/null || printf 'invalid')
   fi
+  _cw_completion_final=false
+  case $_cw_completion_command in
+    all | nightly | restart-matrix | down)
+      _cw_completion_final=true
+      ;;
+  esac
   _cw_completion_ok=false
   if [ "$_cw_completion_result" = success ] &&
-    [ "$_cw_completion_exit" = 0 ]; then
+    [ "$_cw_completion_exit" = 0 ] &&
+    [ "$_cw_completion_final" = true ]; then
     _cw_completion_ok=true
   fi
   printf '%s\t%s\t%s\n' "$_cw_completion_result" \
     "$_cw_completion_exit" "$_cw_completion_ok"
 }
 
+cw_coverage_result_file() {
+  _cw_rf_file=$1
+  _cw_rf_value=unknown
+  _cw_rf_rc=
+  [ -f "$_cw_rf_file" ] || fail "missing result file: $_cw_rf_file"
+  if jq -e . "$_cw_rf_file" > /dev/null 2>&1; then
+    _cw_rf_raw=$(jq -r '
+      if (.result // "") != "" then .result
+      elif (.rc // null) == 0 then "success"
+      elif (.rc // null) != null then "failure"
+      else "unknown" end
+    ' "$_cw_rf_file" 2> /dev/null || printf 'unknown')
+    _cw_rf_rc=$(jq -r '.rc // empty' "$_cw_rf_file" 2> /dev/null || true)
+  else
+    _cw_rf_raw=$(tr -d '[:space:]' < "$_cw_rf_file")
+  fi
+  case $_cw_rf_raw in
+    success | passed) _cw_rf_value=success ;;
+    failure | failed) _cw_rf_value=failure ;;
+  esac
+  printf '%s\t%s\n' "$_cw_rf_value" "$_cw_rf_rc"
+}
+
+if [ -n "$single_run" ] && [ ! -d "$single_run" ]; then
+  fail "--single-run directory does not exist: $single_run"
+fi
+if [ -n "$cluster_run" ] && [ ! -d "$cluster_run" ]; then
+  fail "--cluster-run directory does not exist: $cluster_run"
+fi
 single_run=$(cw_coverage_resolve_run \
-  "$evidence_root" current "$single_run" || true)
+  "$evidence_root" current "$single_run")
 cluster_run=$(cw_coverage_resolve_run \
-  "$evidence_root" cluster-current "$cluster_run" || true)
+  "$evidence_root" cluster-current "$cluster_run")
 single_security=$(cw_coverage_security "$single_run")
 cluster_security=$(cw_coverage_security "$cluster_run")
 single_security_rc=$(printf '%s' "$single_security" | cut -f1)
@@ -340,32 +393,38 @@ cluster_manifest_result=$(printf '%s' "$cluster_completion" | cut -f1)
 cluster_manifest_exit=$(printf '%s' "$cluster_completion" | cut -f2)
 cluster_complete=$(printf '%s' "$cluster_completion" | cut -f3)
 
+single_result_present=false
+single_result=not-run
+single_result_rc=
+single_result_evidence=
+if [ -n "$single_result_file" ]; then
+  single_result_present=true
+  single_result_evidence=$single_result_file
+  _cw_single_result_line=$(cw_coverage_result_file "$single_result_file")
+  single_result=$(printf '%s' "$_cw_single_result_line" | cut -f1)
+  single_result_rc=$(printf '%s' "$_cw_single_result_line" | cut -f2)
+fi
+cluster_result_present=false
+cluster_result=not-run
+cluster_result_rc=
+cluster_result_evidence=
+if [ -n "$cluster_result_file" ]; then
+  cluster_result_present=true
+  cluster_result_evidence=$cluster_result_file
+  _cw_cluster_result_line=$(cw_coverage_result_file "$cluster_result_file")
+  cluster_result=$(printf '%s' "$_cw_cluster_result_line" | cut -f1)
+  cluster_result_rc=$(printf '%s' "$_cw_cluster_result_line" | cut -f2)
+fi
 nightly_result_present=false
 nightly_result=not-run
 nightly_result_rc=
 nightly_result_evidence=
 if [ -n "$nightly_result_file" ]; then
-  [ -f "$nightly_result_file" ] ||
-    fail "missing nightly result file: $nightly_result_file"
   nightly_result_present=true
   nightly_result_evidence=$nightly_result_file
-  if jq -e . "$nightly_result_file" > /dev/null 2>&1; then
-    _cw_nightly_raw=$(jq -r '
-      if (.result // "") != "" then .result
-      elif (.rc // null) == 0 then "success"
-      elif (.rc // null) != null then "failure"
-      else "unknown" end
-    ' "$nightly_result_file" 2> /dev/null || printf 'unknown')
-    nightly_result_rc=$(jq -r '.rc // empty' "$nightly_result_file" \
-      2> /dev/null || true)
-  else
-    _cw_nightly_raw=$(tr -d '[:space:]' < "$nightly_result_file")
-  fi
-  case $_cw_nightly_raw in
-    success | passed) nightly_result=success ;;
-    failure | failed) nightly_result=failure ;;
-    *) nightly_result=unknown ;;
-  esac
+  _cw_nightly_result_line=$(cw_coverage_result_file "$nightly_result_file")
+  nightly_result=$(printf '%s' "$_cw_nightly_result_line" | cut -f1)
+  nightly_result_rc=$(printf '%s' "$_cw_nightly_result_line" | cut -f2)
 fi
 
 # Merge metadata sources. Later non-empty values win, so #20 metadata
@@ -592,6 +651,14 @@ jq -n \
   --arg cluster_manifest_result "$cluster_manifest_result" \
   --arg cluster_manifest_exit "$cluster_manifest_exit" \
   --arg cluster_complete "$cluster_complete" \
+  --argjson single_result_present "$single_result_present" \
+  --arg single_result "$single_result" \
+  --arg single_result_rc "$single_result_rc" \
+  --arg single_result_evidence "$single_result_evidence" \
+  --argjson cluster_result_present "$cluster_result_present" \
+  --arg cluster_result "$cluster_result" \
+  --arg cluster_result_rc "$cluster_result_rc" \
+  --arg cluster_result_evidence "$cluster_result_evidence" \
   --argjson nightly_present "$nightly_result_present" \
   --arg nightly_result "$nightly_result" \
   --arg nightly_result_rc "$nightly_result_rc" \
@@ -624,16 +691,28 @@ jq -n \
           end
         )
       };
+    def rc_value($value):
+      if $value == "" then null
+      else ($value | tonumber? // $value) end;
     ($cluster[0] // []) as $cluster_raw
     | ($single[0] // []) as $single_raw
     | (($single_run | length) == 0) as $single_absent
     | (($cluster_run | length) == 0) as $cluster_absent
-    | ($single_absent or
-      ($single_security_rc == 0 and $single_complete == "true"))
-      as $single_run_ok
-    | ($cluster_absent or
-      ($cluster_security_rc == 0 and $cluster_complete == "true"
-        and (if $nightly_present then $nightly_result == "success" else true end)))
+    | ($single_result_present and $single_result != "success")
+      as $single_job_bad
+    | ($cluster_result_present and $cluster_result != "success")
+      as $cluster_job_bad
+    | ($nightly_present and $nightly_result != "success") as $nightly_bad
+    | ($single_absent | not) as $single_present
+    | ($cluster_absent | not) as $cluster_present
+    | ($single_present
+      and ($single_security_rc != 0 or $single_complete != "true"))
+      as $single_evidence_bad
+    | ($cluster_present
+      and ($cluster_security_rc != 0 or $cluster_complete != "true"))
+      as $cluster_evidence_bad
+    | (($single_job_bad or $single_evidence_bad) | not) as $single_run_ok
+    | (($cluster_job_bad or $nightly_bad or $cluster_evidence_bad) | not)
       as $cluster_run_ok
     | ($single_raw | gate_scenarios(.; $single_run_ok)) as $single_scenarios
     | ($cluster_raw | gate_scenarios(.; $cluster_run_ok)) as $cluster_scenarios
@@ -648,14 +727,28 @@ jq -n \
           finished_at: $finished_at,
           duration_seconds: $duration_seconds,
           timeout_seconds: $timeout_seconds,
+          single_node_result: {
+            present: $single_result_present,
+            result: $single_result,
+            rc: rc_value($single_result_rc),
+            evidence: (
+              if $single_result_evidence == "" then null
+              else $single_result_evidence end
+            )
+          },
+          cluster_result: {
+            present: $cluster_result_present,
+            result: $cluster_result,
+            rc: rc_value($cluster_result_rc),
+            evidence: (
+              if $cluster_result_evidence == "" then null
+              else $cluster_result_evidence end
+            )
+          },
           nightly_result: {
             present: $nightly_present,
             result: $nightly_result,
-            rc: (
-              if $nightly_result_rc == "" then null
-              else ($nightly_result_rc | tonumber? // $nightly_result_rc)
-              end
-            ),
+            rc: rc_value($nightly_result_rc),
             evidence: (
               if $nightly_result_evidence == "" then null
               else $nightly_result_evidence end
@@ -759,7 +852,7 @@ jq -n \
   ' "$output_dir/coverage.json"
   jq -r '"Private-key scans: single Node **\(.security.single_node.private_key_scan)** (rc \(.security.single_node.private_key_scan_rc)), cluster **\(.security.single_host_cluster_simulation.private_key_scan)** (rc \(.security.single_host_cluster_simulation.private_key_scan_rc))."' \
     "$output_dir/coverage.json"
-  jq -r '"Run completion: single **\(.runs.single_node.manifest_result)** (complete \(.runs.single_node.complete)), cluster **\(.runs.single_host_cluster_simulation.manifest_result)** (complete \(.runs.single_host_cluster_simulation.complete)); nightly generator **\(.workflow.nightly_result.result)**."' \
+  jq -r '"Run completion: single **\(.runs.single_node.manifest_result)** (complete \(.runs.single_node.complete), job \(.workflow.single_node_result.result)), cluster **\(.runs.single_host_cluster_simulation.manifest_result)** (complete \(.runs.single_host_cluster_simulation.complete), job \(.workflow.cluster_result.result)); nightly generator **\(.workflow.nightly_result.result)**."' \
     "$output_dir/coverage.json"
   printf '\n'
 
@@ -810,6 +903,10 @@ if jq -e '
     and .security.single_node.private_key_scan_rc != 0)
   or (.runs.single_host_cluster_simulation.present
     and .security.single_host_cluster_simulation.private_key_scan_rc != 0)
+  or (.workflow.single_node_result.present
+    and .workflow.single_node_result.result != "success")
+  or (.workflow.cluster_result.present
+    and .workflow.cluster_result.result != "success")
   or (.workflow.nightly_result.present
     and .workflow.nightly_result.result != "success")
 ' "$output_dir/coverage.json" > /dev/null; then

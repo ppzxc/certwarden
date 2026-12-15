@@ -303,9 +303,11 @@ three-host, and Cloudflare/Let's Encrypt staging. Unexecuted entries are
 duration and timeout. Per-layer, per-scenario Bats ownership comes from
 `tests/e2e/bats-coverage.json`; a scenario without a declared Bats test stays
 `unverified` even when the Bats suite passes. A present run needs a clean
-private-key scan record and a final manifest `result: success`/`exit_code: 0`;
-scenarios from a failed or incomplete run are effective `failed`, and the
-nightly workflow passes `--nightly-result` to gate the report.
+private-key scan record and a final cleanup manifest (`all`, `nightly`,
+`restart-matrix`, or `down`) with `result: success`/`exit_code: 0`; scenarios
+from a failed or incomplete run are effective `failed`. The nightly workflow
+passes single/cluster job results and `--nightly-result` so failed jobs or
+missing evidence artifacts gate their layers as `failed`.
 
 ### Maintenance outcomes
 

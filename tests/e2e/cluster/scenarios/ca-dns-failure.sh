@@ -198,6 +198,8 @@ cw_scenario_ca_dns_failure() {
   _cw_scenario_cdf_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_scenario_cdf_started_epoch=$(date +%s)
   _cw_scenario_cdf_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-600}
+  rm -f "$CW_E2E_RUN_DIR/scenarios/ca-dns-failure/result.json" \
+    "$CW_E2E_RUN_DIR/features/ca-dns-failure.json"
   _cw_scenario_cdf_rc=0
   cw_scenario_ca_dns_failure_run || _cw_scenario_cdf_rc=$?
   _cw_scenario_cdf_result=failure

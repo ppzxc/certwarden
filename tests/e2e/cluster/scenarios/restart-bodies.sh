@@ -306,12 +306,23 @@ cw_scenario_reinit_volumes_body() {
   cat "$_cw_restart_reinit_down_log"
   [ "$_cw_restart_reinit_down_rc" -eq 0 ] || return 1
 
-  _cw_restart_reinit_containers=$(cw_project_containers)
-  _cw_restart_reinit_volumes=$(cw_project_volumes)
+  if ! _cw_restart_reinit_containers=$(cw_project_containers); then
+    cw_fail "could not inspect containers after reinit down"
+    return 1
+  fi
+  if ! _cw_restart_reinit_volumes=$(cw_project_volumes); then
+    cw_fail "could not inspect volumes after reinit down"
+    return 1
+  fi
   _cw_restart_reinit_removed=false
   if [ -z "$_cw_restart_reinit_containers" ] &&
     [ -z "$_cw_restart_reinit_volumes" ]; then
     _cw_restart_reinit_removed=true
+  fi
+  if [ "${CW_E2E_OWNED:-0}" != 1 ] || [ "${CW_E2E_STARTED:-0}" != 1 ] ||
+    ! cw_run_metadata_owned; then
+    cw_fail "run is no longer active or owned; refusing to recreate volumes"
+    return 1
   fi
 
   _cw_restart_reinit_up_log=$_cw_restart_reinit_dir/up.log
@@ -335,10 +346,14 @@ cw_scenario_reinit_volumes_body() {
       _cw_restart_reinit_ssl_absent=false
     fi
   done
-  _cw_restart_reinit_issued_absent=true
-  if [ -n "$(cw_etcdctl get --prefix /certwarden/issued \
-    --keys-only 2> /dev/null | sed '/^$/d')" ]; then
-    _cw_restart_reinit_issued_absent=false
+  _cw_restart_reinit_issued_absent=false
+  if _cw_restart_reinit_issued_value=$(cw_etcdctl get --prefix \
+    /certwarden/issued --keys-only 2> /dev/null); then
+    _cw_restart_reinit_issued_value=$(printf '%s\n' \
+      "$_cw_restart_reinit_issued_value" | sed '/^$/d')
+    if [ -z "$_cw_restart_reinit_issued_value" ]; then
+      _cw_restart_reinit_issued_absent=true
+    fi
   fi
 
   _cw_restart_reinit_wait=0

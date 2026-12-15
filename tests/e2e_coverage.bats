@@ -322,6 +322,74 @@ write_scenario_result() {
   [ "$status" -eq 0 ]
 }
 
+@test "coverage fails explicit missing run paths instead of ignoring them" {
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --single-run "$BATS_TEST_TMPDIR/no-such-run" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+  case $output in
+  *'does not exist'*) ;;
+  *) return 1 ;;
+  esac
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$BATS_TEST_TMPDIR/no-such-cluster" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+}
+
+@test "coverage fails generator or job failures even when cluster evidence is absent" {
+  jq -n '{result: "failure", rc: 1}' \
+    >"$BATS_TEST_TMPDIR/nightly-result.json"
+  mkdir -p "$BATS_TEST_TMPDIR/empty"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --nightly-result "$BATS_TEST_TMPDIR/nightly-result.json" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+  run jq -e '
+    .tiers.single_host_cluster_simulation.result == "failed"
+    and .nightly.result == "failed"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  printf 'failure\n' >"$BATS_TEST_TMPDIR/single-job"
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --single-result "$BATS_TEST_TMPDIR/single-job" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+  run jq -e '
+    .workflow.single_node_result.result == "failure"
+    and .tiers.single_node.result == "failed"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage requires a final cleanup or one-shot completion command" {
+  write_feature "$CLUSTER_RUN" contention success
+  jq -n '{command: "drive", result: "success", exit_code: 0,
+    security: {private_key_scan_rc: 0,
+      private_key_scan: "private key scan: clean"}}' \
+    >"$CLUSTER_RUN/manifest.json"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+
+  run jq -e '
+    .runs.single_host_cluster_simulation.complete == false
+    and (.scenarios[] | select(.name == "contention")
+      | .result == "failed" and .asserted_result == "passed")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
 @test "coverage reports an executed failure as failed, never passed" {
   write_feature "$CLUSTER_RUN" contention failure
 

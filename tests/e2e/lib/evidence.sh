@@ -37,18 +37,27 @@ cw_sanitize_stream() {
 cw_sanitize_to() {
   _cw_sanitize_to_label=$1
   _cw_sanitize_to_dest=$2
-  mkdir -p "$(dirname "$_cw_sanitize_to_dest")"
+  mkdir -p "$(dirname "$_cw_sanitize_to_dest")" || return 1
+  _cw_sanitize_to_tmp=$(mktemp \
+    "$_cw_sanitize_to_dest.tmp.XXXXXX") || return 1
   _cw_sanitize_to_prev=${CW_E2E_SANITIZE_LABEL+x}
   _cw_sanitize_to_old=${CW_E2E_SANITIZE_LABEL-}
   CW_E2E_SANITIZE_LABEL=$_cw_sanitize_to_label
   export CW_E2E_SANITIZE_LABEL
   _cw_sanitize_to_rc=0
-  cw_sanitize_stream > "$_cw_sanitize_to_dest" || _cw_sanitize_to_rc=$?
+  cw_sanitize_stream > "$_cw_sanitize_to_tmp" || _cw_sanitize_to_rc=$?
   if [ "$_cw_sanitize_to_prev" = x ]; then
     CW_E2E_SANITIZE_LABEL=$_cw_sanitize_to_old
     export CW_E2E_SANITIZE_LABEL
   else
     unset CW_E2E_SANITIZE_LABEL
+  fi
+  if [ "$_cw_sanitize_to_rc" -eq 0 ]; then
+    mv "$_cw_sanitize_to_tmp" "$_cw_sanitize_to_dest" ||
+      _cw_sanitize_to_rc=$?
+  fi
+  if [ "$_cw_sanitize_to_rc" -ne 0 ]; then
+    rm -f "$_cw_sanitize_to_tmp" "$_cw_sanitize_to_dest"
   fi
   return "$_cw_sanitize_to_rc"
 }
@@ -60,7 +69,7 @@ cw_run_logged() {
   _cw_run_logged_label=$2
   _cw_run_logged_dest=$3
   shift 3
-  mkdir -p "$(dirname "$_cw_run_logged_dest")"
+  mkdir -p "$(dirname "$_cw_run_logged_dest")" || return 1
   _cw_run_logged_raw=$(mktemp \
     "${TMPDIR:-/tmp}/certwarden-e2e-raw-log.XXXXXX") || return 1
   _cw_run_logged_rc=0
@@ -68,21 +77,32 @@ cw_run_logged() {
   _cw_run_logged_san=$(mktemp \
     "${TMPDIR:-/tmp}/certwarden-e2e-san-log.XXXXXX") || {
       rm -f "$_cw_run_logged_raw"
-      return 1
+      [ "$_cw_run_logged_rc" -ne 0 ] || _cw_run_logged_rc=1
+      return "$_cw_run_logged_rc"
     }
+  _cw_run_logged_keep_san=0
   if cw_sanitize_to "$_cw_run_logged_label" "$_cw_run_logged_san" \
     < "$_cw_run_logged_raw"; then
     if [ "$_cw_run_logged_mode" = append ]; then
-      cat "$_cw_run_logged_san" >> "$_cw_run_logged_dest"
+      if ! cat "$_cw_run_logged_san" >> "$_cw_run_logged_dest"; then
+        [ "$_cw_run_logged_rc" -ne 0 ] || _cw_run_logged_rc=1
+        _cw_run_logged_keep_san=1
+      fi
     else
-      mv "$_cw_run_logged_san" "$_cw_run_logged_dest"
-      _cw_run_logged_san=
+      if ! mv "$_cw_run_logged_san" "$_cw_run_logged_dest"; then
+        [ "$_cw_run_logged_rc" -ne 0 ] || _cw_run_logged_rc=1
+        _cw_run_logged_keep_san=1
+      fi
     fi
   else
-    _cw_run_logged_rc=1
+    [ "$_cw_run_logged_rc" -ne 0 ] || _cw_run_logged_rc=1
   fi
-  [ -z "${_cw_run_logged_san:-}" ] || rm -f "$_cw_run_logged_san"
   rm -f "$_cw_run_logged_raw"
+  if [ "$_cw_run_logged_keep_san" = 1 ]; then
+    cw_fail "could not publish sanitized log to $_cw_run_logged_dest; temporary retained at $_cw_run_logged_san"
+  else
+    rm -f "$_cw_run_logged_san"
+  fi
   return "$_cw_run_logged_rc"
 }
 
@@ -198,10 +218,15 @@ cw_collect_logs() {
   _cw_logs_tmp=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/compose-logs.txt
   _cw_logs_rc=0
   cw_compose logs --no-color > "$_cw_logs_tmp" 2>&1 || _cw_logs_rc=$?
+  _cw_logs_sanitize_rc=0
   cw_sanitize_to logs/compose.log \
-    "$CW_E2E_RUN_DIR/logs/compose.log" < "$_cw_logs_tmp" || true
+    "$CW_E2E_RUN_DIR/logs/compose.log" < "$_cw_logs_tmp" ||
+    _cw_logs_sanitize_rc=$?
   rm -f "$_cw_logs_tmp"
-  return "$_cw_logs_rc"
+  if [ "$_cw_logs_rc" -ne 0 ]; then
+    return "$_cw_logs_rc"
+  fi
+  return "$_cw_logs_sanitize_rc"
 }
 
 cw_scrub_evidence() {
@@ -428,8 +453,16 @@ cw_manifest_write() {
       files: $files
     } + $extra' > "$CW_E2E_RUN_DIR/manifest.json.tmp" || _cw_manifest_jq_rc=$?
   rm -rf "$_cw_manifest_tmp"
-  [ "$_cw_manifest_jq_rc" -eq 0 ] || return "$_cw_manifest_jq_rc"
-  mv "$CW_E2E_RUN_DIR/manifest.json.tmp" "$CW_E2E_RUN_DIR/manifest.json"
+  if [ "$_cw_manifest_jq_rc" -ne 0 ]; then
+    rm -f "$CW_E2E_RUN_DIR/manifest.json.tmp"
+    return "$_cw_manifest_jq_rc"
+  fi
+  if ! mv "$CW_E2E_RUN_DIR/manifest.json.tmp" \
+    "$CW_E2E_RUN_DIR/manifest.json"; then
+    rm -f "$CW_E2E_RUN_DIR/manifest.json.tmp"
+    cw_fail "could not replace manifest.json"
+    return 1
+  fi
   return "$_cw_manifest_effective_rc"
 }
 
@@ -444,45 +477,76 @@ cw_service_started_at() {
 }
 
 cw_project_volumes() {
-  docker volume ls \
+  _cw_project_volumes_out=$(docker volume ls \
     --filter "label=com.docker.compose.project=$CW_E2E_PROJECT" \
-    --format '{{.Name}}' 2> /dev/null | sed '/^$/d' | sort
+    --format '{{.Name}}' 2> /dev/null) || return 1
+  printf '%s\n' "$_cw_project_volumes_out" | sed '/^$/d' | sort
 }
 
 cw_project_generations() {
-  docker ps -a \
+  _cw_project_generations_containers=$(cw_project_containers) || return 1
+  [ -n "$_cw_project_generations_containers" ] || return 0
+  _cw_project_generations_ids=$(docker ps -aq \
     --filter "label=com.docker.compose.project=$CW_E2E_PROJECT" \
-    --format '{{.Label "certwarden.e2e.generation"}}' \
-    2> /dev/null | sed '/^$/d' | sort -u
+    2> /dev/null) || return 1
+  [ -n "$_cw_project_generations_ids" ] || return 1
+  _cw_project_generations_out=
+  for _cw_project_generations_id in $_cw_project_generations_ids; do
+    _cw_project_generations_value=$(docker inspect --format \
+      '{{index .Config.Labels "certwarden.e2e.generation"}}' \
+      "$_cw_project_generations_id" 2> /dev/null) || return 1
+    [ -n "$_cw_project_generations_value" ] || return 1
+    _cw_project_generations_out="${_cw_project_generations_out}${_cw_project_generations_value}
+"
+  done
+  printf '%s' "$_cw_project_generations_out" | sed '/^$/d' | sort -u
 }
 
 cw_project_volume_generations() {
-  for _cw_volume_name in $(cw_project_volumes); do
-    docker volume inspect --format \
+  _cw_project_volume_generations_names=$(cw_project_volumes) || return 1
+  [ -n "$_cw_project_volume_generations_names" ] || return 0
+  _cw_project_volume_generations_out=
+  for _cw_volume_name in $_cw_project_volume_generations_names; do
+    _cw_project_volume_generation_value=$(docker volume inspect --format \
       '{{index .Labels "certwarden.e2e.generation"}}' \
-      "$_cw_volume_name" 2> /dev/null || true
-  done | sed '/^$/d' | sort -u
+      "$_cw_volume_name" 2> /dev/null) || return 1
+    [ -n "$_cw_project_volume_generation_value" ] || return 1
+    _cw_project_volume_generations_out="${_cw_project_volume_generations_out}${_cw_project_volume_generation_value}
+"
+  done
+  printf '%s' "$_cw_project_volume_generations_out" | sed '/^$/d' | sort -u
 }
 
 cw_assert_project_generation() {
   _cw_project_generation=${CW_E2E_RUN_GENERATION:-}
   [ -n "$_cw_project_generation" ] || return 0
-  _cw_project_containers_now=$(cw_project_containers)
-  _cw_project_volumes_now=$(cw_project_volumes)
+  _cw_project_containers_now=$(cw_project_containers) || {
+    cw_fail "could not inspect compose containers before down"
+    return 1
+  }
+  _cw_project_volumes_now=$(cw_project_volumes) || {
+    cw_fail "could not inspect compose volumes before down"
+    return 1
+  }
   if [ -z "$_cw_project_containers_now" ] &&
     [ -z "$_cw_project_volumes_now" ]; then
     return 0
   fi
   if [ -n "$_cw_project_containers_now" ]; then
-    _cw_project_generations_now=$(cw_project_generations || true)
+    _cw_project_generations_now=$(cw_project_generations) || {
+      cw_fail "could not verify container generations before down"
+      return 1
+    }
     if [ "$_cw_project_generations_now" != "$_cw_project_generation" ]; then
       cw_fail "refusing down: compose project $CW_E2E_PROJECT belongs to another run generation"
       return 1
     fi
   fi
   if [ -n "$_cw_project_volumes_now" ]; then
-    _cw_project_volume_generations_now=$(cw_project_volume_generations ||
-      true)
+    _cw_project_volume_generations_now=$(cw_project_volume_generations) || {
+      cw_fail "could not verify volume generations before down"
+      return 1
+    }
     if [ "$_cw_project_volume_generations_now" != "$_cw_project_generation" ]; then
       cw_fail "refusing down: compose volumes for $CW_E2E_PROJECT belong to another run generation"
       return 1
@@ -530,8 +594,14 @@ cw_down_missing_state_check() {
   CW_E2E_STARTED=0
   export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
   export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
-  _cw_missing_containers=$(cw_project_containers)
-  _cw_missing_volumes=$(cw_project_volumes)
+  _cw_missing_containers=$(cw_project_containers) || {
+    cw_fail "run state is missing and compose containers could not be queried"
+    return 1
+  }
+  _cw_missing_volumes=$(cw_project_volumes) || {
+    cw_fail "run state is missing and compose volumes could not be queried"
+    return 1
+  }
   if [ -n "$_cw_missing_containers" ] || [ -n "$_cw_missing_volumes" ]; then
     cw_fail "run state is missing; refuse to claim down succeeded for existing project $CW_E2E_PROJECT"
     return 1
@@ -607,9 +677,10 @@ cw_state_snapshot() {
   _cw_snapshot_apisix_id=$(cw_service_container_id apisix || true)
   _cw_snapshot_etcd_started=$(cw_service_started_at etcd || true)
   _cw_snapshot_apisix_started=$(cw_service_started_at apisix || true)
-  _cw_snapshot_volumes=$(cw_project_volumes |
-    jq -Rsc 'split("\n") | map(select(length > 0))' 2> /dev/null ||
-    printf '[]')
+  _cw_snapshot_volume_names=$(cw_project_volumes) || return 1
+  _cw_snapshot_volumes=$(printf '%s\n' "$_cw_snapshot_volume_names" |
+    jq -Rsc 'split("\n") | map(select(length > 0))' 2> /dev/null) ||
+    return 1
   jq -n \
     --arg name "$_cw_snapshot_name" \
     --arg observed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

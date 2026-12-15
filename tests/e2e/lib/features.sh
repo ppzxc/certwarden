@@ -209,7 +209,7 @@ cw_feature_restart_process() {
     .apisix_container)
   _cw_process_before_fp=$(cw_snapshot_field "$_cw_process_before" \
     .serving_sha256)
-  _cw_process_before_volumes=$(cw_project_volumes)
+  _cw_process_before_volumes=$(cw_project_volumes) || return 1
   _cw_process_log=$CW_E2E_RUN_DIR/persistence/process-restart.log
   _cw_process_rc=0
   cw_run_logged overwrite persistence/process-restart.log \
@@ -238,7 +238,7 @@ cw_feature_restart_process() {
     .etcd_container)
   _cw_process_after_apisix=$(cw_snapshot_field "$_cw_process_after" \
     .apisix_container)
-  _cw_process_after_volumes=$(cw_project_volumes)
+  _cw_process_after_volumes=$(cw_project_volumes) || return 1
   _cw_process_ids_same=false
   if [ -n "$_cw_process_before_etcd" ] &&
     [ "$_cw_process_before_etcd" = "$_cw_process_after_etcd" ] &&
@@ -306,7 +306,7 @@ cw_feature_recreate_preserve() {
     "$_cw_recreate_before" .apisix_container)
   _cw_recreate_before_fp=$(cw_snapshot_field \
     "$_cw_recreate_before" .serving_sha256)
-  _cw_recreate_before_volumes=$(cw_project_volumes)
+  _cw_recreate_before_volumes=$(cw_project_volumes) || return 1
   _cw_recreate_log=$CW_E2E_RUN_DIR/persistence/recreate-preserve.log
   _cw_recreate_rc=0
   cw_run_logged overwrite persistence/recreate-preserve.log \
@@ -336,7 +336,7 @@ cw_feature_recreate_preserve() {
     .etcd_container)
   _cw_recreate_after_apisix=$(cw_snapshot_field \
     "$_cw_recreate_after" .apisix_container)
-  _cw_recreate_after_volumes=$(cw_project_volumes)
+  _cw_recreate_after_volumes=$(cw_project_volumes) || return 1
   _cw_recreate_ids_changed=false
   if [ -n "$_cw_recreate_before_etcd" ] &&
     [ -n "$_cw_recreate_after_etcd" ] &&
@@ -411,11 +411,30 @@ cw_feature_reinit_volumes() {
   if [ "$_cw_reinit_down_rc" -ne 0 ]; then
     return "$_cw_reinit_down_rc"
   fi
-  _cw_reinit_containers=$(cw_project_containers)
-  _cw_reinit_volumes=$(cw_project_volumes)
+  if ! _cw_reinit_containers=$(cw_project_containers); then
+    cw_fail "could not inspect containers after reinit down"
+    return 1
+  fi
+  if ! _cw_reinit_volumes=$(cw_project_volumes); then
+    cw_fail "could not inspect volumes after reinit down"
+    return 1
+  fi
   _cw_reinit_removed=false
   if [ -z "$_cw_reinit_containers" ] && [ -z "$_cw_reinit_volumes" ]; then
     _cw_reinit_removed=true
+  fi
+  if [ "${CW_E2E_OWNED:-0}" != 1 ] || [ "${CW_E2E_STARTED:-0}" != 1 ]; then
+    cw_fail "run is no longer active; refusing to recreate volumes"
+    return 1
+  fi
+  if [ -f "$CW_E2E_RUN_DIR/state/env" ]; then
+    _cw_reinit_state_gen=$(cw_state_env_value \
+      "$CW_E2E_RUN_DIR/state/env" CW_E2E_RUN_GENERATION)
+    if [ -n "$_cw_reinit_state_gen" ] &&
+      [ "$_cw_reinit_state_gen" != "${CW_E2E_RUN_GENERATION:-}" ]; then
+      cw_fail "run generation changed; refusing to recreate volumes"
+      return 1
+    fi
   fi
   _cw_reinit_up_log=$CW_E2E_RUN_DIR/persistence/reinit-up.log
   _cw_reinit_up_rc=0
@@ -426,14 +445,17 @@ cw_feature_reinit_volumes() {
     return "$_cw_reinit_up_rc"
   fi
   _cw_reinit_ssl_absent=false
-  if ! cw_admin_request "$CW_E2E_ADMIN_KEY" \
-    /apisix/admin/ssls/1 > /dev/null 2>&1; then
+  _cw_reinit_ssl_code=$(cw_admin_status "$CW_E2E_ADMIN_KEY" \
+    /apisix/admin/ssls/1)
+  if [ "$_cw_reinit_ssl_code" = 404 ]; then
     _cw_reinit_ssl_absent=true
   fi
   _cw_reinit_issued_absent=false
-  if [ -z "$(cw_etcdctl get \
-    /certwarden/issued/1 --print-value-only 2> /dev/null || true)" ]; then
-    _cw_reinit_issued_absent=true
+  if _cw_reinit_issued_value=$(cw_etcdctl get \
+    /certwarden/issued/1 --print-value-only 2> /dev/null); then
+    if [ -z "$_cw_reinit_issued_value" ]; then
+      _cw_reinit_issued_absent=true
+    fi
   fi
   _cw_reinit_wait=0
   while [ "$(date +%s)" -le "${_cw_reinit_before_issued:-0}" ]; do
@@ -515,18 +537,42 @@ cw_feature_reinit_volumes() {
 }
 
 cw_drive_one() {
-  _cw_drive_one_name=$1
-  _cw_drive_one_fn=$2
-  _cw_drive_one_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  _cw_drive_one_started_epoch=$(date +%s)
-  rm -f "$CW_E2E_RUN_DIR/features/$_cw_drive_one_name.json"
-  _cw_drive_one_rc=0
-  "$_cw_drive_one_fn" || _cw_drive_one_rc=$?
-  cw_record_feature "$_cw_drive_one_name" "$_cw_drive_one_rc" \
-    "$_cw_drive_one_started" \
-    "${CW_E2E_FEATURE_TIMEOUT_SECONDS:-900}" \
-    "$_cw_drive_one_started_epoch"
-  return "$_cw_drive_one_rc"
+  _cw_drive_depth=${CW_E2E_DRIVE_DEPTH:-0}
+  case $_cw_drive_depth in
+    '' | *[!0-9]*) _cw_drive_depth=0 ;;
+  esac
+  CW_E2E_DRIVE_DEPTH=$((_cw_drive_depth + 1))
+  export CW_E2E_DRIVE_DEPTH
+  _cw_drive_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_drive_epoch=$(date +%s)
+  _cw_drive_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-900}
+  _cw_drive_call_name=
+  _cw_drive_call_fn=
+  _cw_drive_call_started=
+  _cw_drive_call_epoch=
+  _cw_drive_call_timeout=
+  eval "_cw_drive_${_cw_drive_depth}_name=\$1"
+  eval "_cw_drive_${_cw_drive_depth}_fn=\$2"
+  eval "_cw_drive_${_cw_drive_depth}_started=\$_cw_drive_started"
+  eval "_cw_drive_${_cw_drive_depth}_epoch=\$_cw_drive_epoch"
+  eval "_cw_drive_${_cw_drive_depth}_timeout=\$_cw_drive_timeout"
+  eval "_cw_drive_call_name=\$_cw_drive_${_cw_drive_depth}_name"
+  eval "_cw_drive_call_fn=\$_cw_drive_${_cw_drive_depth}_fn"
+  rm -f "$CW_E2E_RUN_DIR/features/$_cw_drive_call_name.json" \
+    "$CW_E2E_RUN_DIR/scenarios/$_cw_drive_call_name/result.json"
+  _cw_drive_rc=0
+  "$_cw_drive_call_fn" || _cw_drive_rc=$?
+  _cw_drive_depth=$((CW_E2E_DRIVE_DEPTH - 1))
+  eval "_cw_drive_call_name=\$_cw_drive_${_cw_drive_depth}_name"
+  eval "_cw_drive_call_started=\$_cw_drive_${_cw_drive_depth}_started"
+  eval "_cw_drive_call_epoch=\$_cw_drive_${_cw_drive_depth}_epoch"
+  eval "_cw_drive_call_timeout=\$_cw_drive_${_cw_drive_depth}_timeout"
+  cw_record_feature "$_cw_drive_call_name" "$_cw_drive_rc" \
+    "$_cw_drive_call_started" "$_cw_drive_call_timeout" \
+    "$_cw_drive_call_epoch"
+  CW_E2E_DRIVE_DEPTH=$_cw_drive_depth
+  export CW_E2E_DRIVE_DEPTH
+  return "$_cw_drive_rc"
 }
 
 cw_renew_after_restart() {
@@ -575,7 +621,7 @@ cw_domain_state_empty() {
   _cw_domain_empty_json=$(cw_admin_request \
     "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls) || return 1
   printf '%s' "$_cw_domain_empty_json" | jq -e '
-    ((.list // []) | length) == 0
+    (.list | type) == "array" and (.list | length) == 0
   ' > /dev/null || return 1
   _cw_domain_empty_keys=$(cw_etcdctl get --prefix /certwarden/issued \
     --keys-only 2> /dev/null) || return 1
@@ -589,8 +635,14 @@ cw_domain_state_cleanup() {
   _cw_domain_cleanup_has_ssl=false
   _cw_domain_cleanup_json=$(cw_admin_request \
     "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls) || return 1
-  for _cw_domain_cleanup_id in $(printf '%s' "$_cw_domain_cleanup_json" |
-    jq -r '.list[]? | (.value.id // .id // empty) | tostring'); do
+  _cw_domain_cleanup_ids=$(printf '%s' "$_cw_domain_cleanup_json" | jq -er '
+    if ((.list // null) | type) != "array" then error("missing SSL list")
+    else (.list[]? | (.value.id // .id // empty) | tostring) end
+  ') || {
+    cw_fail "could not parse SSL resource list before cleanup"
+    return 1
+  }
+  for _cw_domain_cleanup_id in $_cw_domain_cleanup_ids; do
     case $_cw_domain_cleanup_id in
       1) _cw_domain_cleanup_has_ssl=true ;;
       *)

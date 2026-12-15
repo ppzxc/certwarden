@@ -247,6 +247,14 @@ cw_cluster_scenario_names() {
 }
 
 cw_cmd_scenario() {
+  cw_manager_lock_acquire || return 1
+  _cw_cmd_scenario_outer_rc=0
+  cw_cmd_scenario_locked "$@" || _cw_cmd_scenario_outer_rc=$?
+  cw_manager_lock_release
+  return "$_cw_cmd_scenario_outer_rc"
+}
+
+cw_cmd_scenario_locked() {
   if [ "$#" -eq 0 ]; then
     cw_fail "usage: run.sh scenario <name|all|nightly|manual>" || true
     return 2

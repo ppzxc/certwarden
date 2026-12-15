@@ -151,8 +151,13 @@ cw_cluster_up_start() {
   mkdir -p "$CW_E2E_RUN_DIR/up"
   _cw_cluster_up_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_cluster_up_rc=0
-  _cw_cluster_up_foreign=$(cw_project_containers)
-  if [ -n "$_cw_cluster_up_foreign" ] &&
+  _cw_cluster_up_foreign_rc=0
+  _cw_cluster_up_foreign=$(cw_project_containers) ||
+    _cw_cluster_up_foreign_rc=$?
+  if [ "$_cw_cluster_up_foreign_rc" -ne 0 ]; then
+    cw_fail "could not inspect compose containers before cluster up"
+    _cw_cluster_up_rc=1
+  elif [ -n "$_cw_cluster_up_foreign" ] &&
     [ "${CW_E2E_OWNED:-0}" != 1 ]; then
     cw_log "compose project $CW_E2E_PROJECT already exists and is not owned"
     _cw_cluster_up_rc=1
@@ -164,8 +169,10 @@ cw_cluster_up_start() {
       CW_E2E_ALL_OWNS=1
       export CW_E2E_ALL_OWNS
     fi
-    cw_state_write
-    cw_compose build certwarden-a || _cw_cluster_up_rc=$?
+    cw_state_write || _cw_cluster_up_rc=$?
+    if [ "$_cw_cluster_up_rc" -eq 0 ]; then
+      cw_compose build certwarden-a || _cw_cluster_up_rc=$?
+    fi
     if [ "$_cw_cluster_up_rc" -eq 0 ]; then
       docker image inspect --format '{{json .}}' certwarden:e2e \
         2> /dev/null |
@@ -223,11 +230,15 @@ cw_cluster_up_start() {
     > "$CW_E2E_RUN_DIR/up/result.json"
   if [ "$_cw_cluster_up_rc" -ne 0 ]; then
     cw_collect_logs || true
-    cw_manifest_write "$_cw_cluster_up_rc" up || true
-    return "$_cw_cluster_up_rc"
   fi
-  cw_manifest_write 0 up || true
-  return 0
+  _cw_cluster_up_manifest_rc=0
+  cw_manifest_write "$_cw_cluster_up_rc" up ||
+    _cw_cluster_up_manifest_rc=$?
+  if [ "$_cw_cluster_up_rc" -eq 0 ] &&
+    [ "$_cw_cluster_up_manifest_rc" -ne 0 ]; then
+    _cw_cluster_up_rc=$_cw_cluster_up_manifest_rc
+  fi
+  return "$_cw_cluster_up_rc"
 }
 
 cw_cluster_doctor_checks() {
@@ -340,10 +351,14 @@ cw_cluster_cmd_collect() {
     cw_cluster_record_etcd || true
     cw_cluster_record_apisix_all || true
   fi
-  cw_collect_logs || true
-  cw_manifest_write 0 collect || true
   _cw_cluster_collect_rc=0
-  cw_security_gate 0 || _cw_cluster_collect_rc=$?
+  cw_collect_logs || _cw_cluster_collect_rc=$?
+  if [ "$_cw_cluster_collect_rc" -eq 0 ]; then
+    cw_manifest_write 0 collect || _cw_cluster_collect_rc=$?
+  else
+    cw_manifest_write "$_cw_cluster_collect_rc" collect || true
+  fi
+  cw_security_gate "$_cw_cluster_collect_rc" || _cw_cluster_collect_rc=$?
   return "$_cw_cluster_collect_rc"
 }
 
@@ -456,9 +471,15 @@ cw_cluster_cmd_drive() {
     if [ "$_cw_cluster_drive_rc" -ne 0 ]; then
       break
     fi
-    cw_cmd_collect || true
+    cw_cmd_collect || _cw_cluster_drive_rc=$?
   done
-  cw_manifest_write "$_cw_cluster_drive_rc" drive || true
+  _cw_cluster_drive_manifest_rc=0
+  cw_manifest_write "$_cw_cluster_drive_rc" drive ||
+    _cw_cluster_drive_manifest_rc=$?
+  if [ "$_cw_cluster_drive_rc" -eq 0 ] &&
+    [ "$_cw_cluster_drive_manifest_rc" -ne 0 ]; then
+    _cw_cluster_drive_rc=$_cw_cluster_drive_manifest_rc
+  fi
   cw_security_gate "$_cw_cluster_drive_rc" || _cw_cluster_drive_rc=$?
   return "$_cw_cluster_drive_rc"
 }

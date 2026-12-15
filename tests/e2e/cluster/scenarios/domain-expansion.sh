@@ -18,7 +18,7 @@ cw_scenario_cluster_domain_state_empty() {
       "$_cw_domain_empty_port" "$CW_E2E_ADMIN_KEY" \
       /apisix/admin/ssls) || return 1
     printf '%s' "$_cw_domain_empty_json" | jq -e '
-      ((.list // []) | length) == 0
+      (.list | type) == "array" and (.list | length) == 0
     ' > /dev/null || return 1
   done
   cw_assert_lock_clear
@@ -34,8 +34,15 @@ cw_scenario_cluster_domain_state_cleanup() {
     _cw_domain_cleanup_json=$(cw_cluster_admin_request_for \
       "$_cw_domain_cleanup_port" "$CW_E2E_ADMIN_KEY" \
       /apisix/admin/ssls) || return 1
-    for _cw_domain_cleanup_id in $(printf '%s' "$_cw_domain_cleanup_json" |
-      jq -r '.list[]? | (.value.id // .id // empty) | tostring'); do
+    _cw_domain_cleanup_ids=$(printf '%s' "$_cw_domain_cleanup_json" |
+      jq -er '
+        if ((.list // null) | type) != "array" then error("missing SSL list")
+        else (.list[]? | (.value.id // .id // empty) | tostring) end
+      ') || {
+        cw_fail "could not parse SSL resource list on Admin port $_cw_domain_cleanup_port"
+        return 1
+      }
+    for _cw_domain_cleanup_id in $_cw_domain_cleanup_ids; do
       case $_cw_domain_cleanup_id in
         1) _cw_domain_cleanup_has_ssl=true ;;
         *)

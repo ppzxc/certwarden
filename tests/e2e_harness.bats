@@ -755,21 +755,53 @@ JSON
 }
 
 @test "keep feature fails read-only when the issued copy cannot be read" {
+  CW_E2E_TMP=$BATS_TEST_TMPDIR/keep-tmp
+  export CW_E2E_TMP
+  mkdir -p "$CW_E2E_TMP"
   cw_fetch_cert() {
     printf 'certificate\n' >"$2"
     return 0
   }
   cw_cert_covers_host() { return 0; }
-  cw_etcdctl() { return 1; }
+  cw_etcdctl() {
+    printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/keep-etcd.log"
+    return 1
+  }
   cw_feature_issuance() {
     : >"$BATS_TEST_TMPDIR/issuance-called"
     return 0
   }
+  : >"$BATS_TEST_TMPDIR/keep-etcd.log"
 
   run cw_feature_keep
 
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/issuance-called" ]
+  grep -q 'get /certwarden/issued/1 --print-value-only' \
+    "$BATS_TEST_TMPDIR/keep-etcd.log"
+}
+
+@test "active index without state/env blocks a new attempt" {
+  mkdir -p "$CW_E2E_STATE_DIR"
+  cat >"$CW_E2E_STATE_DIR/current" <<EOF
+run_id=indexed-active
+project=certwarden-e2e-indexed-active
+evidence_dir=$BATS_TEST_TMPDIR/indexed-active
+generation=indexed-generation
+owned=1
+started=1
+EOF
+  indexed=$(cat "$CW_E2E_STATE_DIR/current")
+  cw_up_start() {
+    : >"$BATS_TEST_TMPDIR/up-start-called"
+    return 0
+  }
+
+  run cw_cmd_up --new
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/up-start-called" ]
+  [ "$(cat "$CW_E2E_STATE_DIR/current")" = "$indexed" ]
 }
 
 @test "explicit up refuses to replace another active run" {
@@ -929,7 +961,7 @@ JSON
 }
 
 @test "single domain cleanup refuses to delete when etcd cannot be read" {
-  cw_admin_request() { printf '{"list":[]}\n'; }
+  cw_admin_request() { printf '{"list":[{"value":{"id":"1"}}]}\n'; }
   cw_etcdctl() { return 1; }
   cw_admin_delete_status() {
     : >"$BATS_TEST_TMPDIR/delete-called"
@@ -940,6 +972,85 @@ JSON
 
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/delete-called" ]
+}
+
+@test "nested drive features keep their own names and exit codes" {
+  child_feature() { return 7; }
+  parent_feature() {
+    cw_drive_one child child_feature || return 1
+  }
+  mkdir -p "$CW_E2E_RUN_DIR/features"
+
+  run cw_drive_one parent parent_feature
+
+  [ "$status" -eq 1 ]
+  run jq -e '.name == "child" and .rc == 7 and .result == "failure"' \
+    "$CW_E2E_RUN_DIR/features/child.json"
+  [ "$status" -eq 0 ]
+  run jq -e '.name == "parent" and .rc == 1 and .result == "failure"' \
+    "$CW_E2E_RUN_DIR/features/parent.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "sanitize failure does not publish a log or claim success" {
+  mkdir -p "$CW_E2E_RUN_DIR/security/private-key-redactions.log"
+  printf '%s\n' \
+    '-----BEGIN PRIVATE KEY-----' \
+    'SANITIZE_FAILURE_SECRET' \
+    '-----END PRIVATE KEY-----' \
+    >"$BATS_TEST_TMPDIR/raw-fail.log"
+
+  run cw_sanitize_to logs/failed.log \
+    "$CW_E2E_RUN_DIR/logs/failed.log" <"$BATS_TEST_TMPDIR/raw-fail.log"
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/logs/failed.log" ]
+}
+
+@test "logged command reports log publication failure when append fails" {
+  mkdir -p "$CW_E2E_RUN_DIR/logs/append-target"
+
+  run cw_run_logged append logs/append-target.log \
+    "$CW_E2E_RUN_DIR/logs/append-target" printf 'output\n'
+
+  [ "$status" -ne 0 ]
+}
+
+@test "state write failure is returned instead of silently updating the index" {
+  mv() {
+    case "$*" in
+    *state/env.tmp*) return 1 ;;
+    *) command mv "$@" ;;
+    esac
+  }
+  cw_state_index_write() {
+    : >"$BATS_TEST_TMPDIR/index-write-called"
+    return 0
+  }
+
+  run cw_state_write
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/state/env" ]
+  [ ! -e "$BATS_TEST_TMPDIR/index-write-called" ]
+}
+
+@test "manifest replace failure is returned and cleans the temporary file" {
+  CW_E2E_RUN_GENERATION=test-generation
+  export CW_E2E_RUN_GENERATION
+  cw_state_write
+  mv() {
+    case "$*" in
+    *manifest.json.tmp*) return 1 ;;
+    *) command mv "$@" ;;
+    esac
+  }
+
+  run cw_manifest_write 0 all
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/manifest.json" ]
+  [ ! -e "$CW_E2E_RUN_DIR/manifest.json.tmp" ]
 }
 
 @test "single domain cleanup checks delete failures instead of ignoring them" {

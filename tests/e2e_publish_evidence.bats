@@ -61,6 +61,43 @@ setup() {
   esac
 }
 
+@test "publish evidence rejects overlapping input and output paths" {
+  mkdir -p "$RUN/nested"
+  run sh "$PUBLISH" --output "$RUN" "$RUN"
+  [ "$status" -ne 0 ]
+  [ -f "$RUN/manifest.json" ]
+
+  run sh "$PUBLISH" --output "$RUN/nested" "$RUN"
+  [ "$status" -ne 0 ]
+  [ -f "$RUN/manifest.json" ]
+}
+
+@test "publish evidence preserves existing output until staging succeeds" {
+  mkdir -p "$OUTPUT/previous"
+  printf 'old\n' >"$OUTPUT/previous/marker"
+  printf '%s\n' \
+    '-----BEGIN PRIVATE KEY-----' \
+    'PUBLISH_SECRET_MATERIAL' \
+    '-----END PRIVATE KEY-----' \
+    >"$RUN/leak.pem"
+
+  run sh "$PUBLISH" --output "$OUTPUT" "$RUN"
+
+  [ "$status" -ne 0 ]
+  [ "$(cat "$OUTPUT/previous/marker")" = old ]
+}
+
+@test "publish evidence replaces existing output after staged copy succeeds" {
+  mkdir -p "$OUTPUT/old"
+  printf 'old\n' >"$OUTPUT/old/marker"
+
+  run sh "$PUBLISH" --output "$OUTPUT" "$RUN"
+
+  [ "$status" -eq 0 ]
+  [ -f "$OUTPUT/run-one/manifest.json" ]
+  [ ! -e "$OUTPUT/old" ]
+}
+
 @test "publish evidence keeps sanitized failure evidence when security is clean" {
   jq -n '{run_id: "run-one", result: "failure", exit_code: 1,
     security: {private_key_scan_rc: 0,

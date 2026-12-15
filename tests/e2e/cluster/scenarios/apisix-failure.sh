@@ -159,6 +159,8 @@ cw_scenario_apisix_failure() {
   _cw_scenario_af_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_scenario_af_started_epoch=$(date +%s)
   _cw_scenario_af_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-600}
+  rm -f "$CW_E2E_RUN_DIR/scenarios/apisix-failure/result.json" \
+    "$CW_E2E_RUN_DIR/features/apisix-failure.json"
   _cw_scenario_af_rc=0
   cw_scenario_apisix_failure_run || _cw_scenario_af_rc=$?
   _cw_scenario_af_result=failure

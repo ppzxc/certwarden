@@ -193,6 +193,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Record job results
+        if: always()
+        run: |
+          mkdir -p artifacts/results
+          printf '%s\n' "${{ needs.single-node.result }}" > artifacts/results/single-node
+          printf '%s\n' "${{ needs.cluster-matrix.result }}" > artifacts/results/cluster-matrix
+
       - name: Download Bats result
         continue-on-error: true
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
@@ -252,6 +259,8 @@ jobs:
             --timeout-seconds "$timeout" \
             --started-at "$started_at" \
             --finished-at "$finished_at" \
+            --single-result artifacts/results/single-node \
+            --cluster-result artifacts/results/cluster-matrix \
             $nightly_arg \
             $bats_arg
 

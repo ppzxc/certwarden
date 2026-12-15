@@ -188,11 +188,17 @@ cw_scenario_cycle_wait() {
   _cw_sc_wait_raw=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/$_cw_sc_wait_scenario-$_cw_sc_wait_name.raw.log
   docker logs "$_cw_sc_wait_container" \
     > "$_cw_sc_wait_raw" 2>&1 || true
+  _cw_sc_wait_sanitize_rc=0
   cw_sanitize_to "cycles/$_cw_sc_wait_name.log" \
     "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.log" \
-    < "$_cw_sc_wait_raw" || true
+    < "$_cw_sc_wait_raw" || _cw_sc_wait_sanitize_rc=$?
   rm -f "$_cw_sc_wait_raw"
   docker rm -f "$_cw_sc_wait_container" > /dev/null 2>&1 || true
+  if [ "$_cw_sc_wait_sanitize_rc" -ne 0 ]; then
+    rm -f "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.log"
+    cw_fail "could not sanitize Cycle log for $_cw_sc_wait_name"
+    return 1
+  fi
   cw_scenario20_event "$_cw_sc_wait_scenario" cycle-wait \
     "$(jq -cn --arg name "$_cw_sc_wait_name" \
       --argjson rc "$_cw_sc_wait_cycle_rc" \

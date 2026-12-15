@@ -25,9 +25,11 @@ Stages:
   all      up, doctor, drive all, collect, down (default).
 
 Environment:
-  CW_E2E_RUN_ID          Name a new run directory (existing non-empty
-                         directories are rejected for new attempts).
-  CW_E2E_RUN_DIR         Use an explicit evidence directory.
+  CW_E2E_RUN_ID          Name a new run directory for staged `up` (existing
+                         non-empty directories are rejected for new attempts).
+                         `all` runs `up --new` and uses an automatic new ID.
+  CW_E2E_RUN_DIR         Use an explicit evidence directory for staged `up`;
+                         `all` clears it and uses an automatic new directory.
   CW_E2E_EVIDENCE_ROOT   Evidence root (default: .e2e-evidence).
   CW_E2E_STATE_DIR       Run state directory (default: evidence root/state).
   CW_E2E_PROJECT         Compose project (default: per-run).

@@ -255,9 +255,11 @@ cw_scenario_snapshot_ssl() {
 cw_scenario_record_admin_writes() {
   _cw_admin_writes_label=$1
   _cw_admin_writes_dir=$CW_E2E_RUN_DIR/scenarios/$_cw_admin_writes_label
-  mkdir -p "$_cw_admin_writes_dir"
+  mkdir -p "$_cw_admin_writes_dir" ||
+    return 1
   for _cw_admin_writes_node in apisix1 apisix2 apisix3; do
-    _cw_admin_writes_raw=$CW_E2E_TMP/admin-writes-$_cw_admin_writes_node.raw
+    mkdir -p "${CW_E2E_TMP:-${TMPDIR:-/tmp}}" || return 1
+    _cw_admin_writes_raw=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/admin-writes-$_cw_admin_writes_node.raw
     _cw_admin_writes_log=$_cw_admin_writes_dir/admin-writes-$_cw_admin_writes_node.log
     if ! cw_compose logs --no-color "$_cw_admin_writes_node" \
       > "$_cw_admin_writes_raw" 2> /dev/null; then
@@ -266,12 +268,26 @@ cw_scenario_record_admin_writes() {
       return 1
     fi
     _cw_admin_writes_san=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/admin-writes-$_cw_admin_writes_node.san
-    cw_sanitize_to \
+    if ! cw_sanitize_to \
       "scenarios/$_cw_admin_writes_label/admin-writes-$_cw_admin_writes_node.log" \
-      "$_cw_admin_writes_san" < "$_cw_admin_writes_raw" || true
+      "$_cw_admin_writes_san" < "$_cw_admin_writes_raw"; then
+      rm -f "$_cw_admin_writes_raw" "$_cw_admin_writes_san" \
+        "$_cw_admin_writes_log"
+      return 1
+    fi
+    _cw_admin_writes_grep_rc=0
     grep -E '"(PUT|POST|PATCH|DELETE) /apisix/admin/[^"]* HTTP/[0-9.]+" [0-9]{3}' \
-      "$_cw_admin_writes_san" > "$_cw_admin_writes_log" || true
+      "$_cw_admin_writes_san" > "$_cw_admin_writes_log" ||
+      _cw_admin_writes_grep_rc=$?
     rm -f "$_cw_admin_writes_raw" "$_cw_admin_writes_san"
+    case $_cw_admin_writes_grep_rc in
+      0 | 1) ;;
+      *)
+        rm -f "$_cw_admin_writes_log"
+        cw_fail "could not filter $_cw_admin_writes_node Admin write evidence"
+        return 1
+        ;;
+    esac
     _cw_admin_writes_count=$(wc -l < "$_cw_admin_writes_log" |
       tr -d '[:space:]')
     jq -n \

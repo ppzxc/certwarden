@@ -29,7 +29,11 @@ cw_doctor_build() {
 }
 
 cw_doctor_project() {
-  _cw_doctor_containers=$(cw_project_containers)
+  if ! _cw_doctor_containers=$(cw_project_containers); then
+    printf '     could not inspect compose containers for project %s\n' \
+      "$CW_E2E_PROJECT"
+    return 1
+  fi
   if [ -z "$_cw_doctor_containers" ]; then
     printf '     no containers for project %s\n' "$CW_E2E_PROJECT"
     [ "${CW_E2E_STARTED:-0}" = 1 ] && return 1

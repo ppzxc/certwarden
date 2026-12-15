@@ -52,7 +52,7 @@ cw_state_env_value() {
 }
 
 cw_state_index_write() {
-  mkdir -p "$CW_E2E_STATE_DIR"
+  mkdir -p "$CW_E2E_STATE_DIR" || return 1
   {
     printf 'run_id=%s\n' "$CW_E2E_RUN_ID"
     printf 'project=%s\n' "$CW_E2E_PROJECT"
@@ -60,8 +60,16 @@ cw_state_index_write() {
     printf 'generation=%s\n' "${CW_E2E_RUN_GENERATION:-}"
     printf 'owned=%s\n' "${CW_E2E_OWNED:-0}"
     printf 'started=%s\n' "${CW_E2E_STARTED:-0}"
-  } > "$CW_E2E_STATE_DIR/current.tmp"
-  mv "$CW_E2E_STATE_DIR/current.tmp" "$CW_E2E_STATE_DIR/current"
+  } > "$CW_E2E_STATE_DIR/current.tmp" || {
+    rm -f "$CW_E2E_STATE_DIR/current.tmp"
+    return 1
+  }
+  if ! mv "$CW_E2E_STATE_DIR/current.tmp" \
+    "$CW_E2E_STATE_DIR/current"; then
+    rm -f "$CW_E2E_STATE_DIR/current.tmp"
+    cw_fail "could not update the shared run index"
+    return 1
+  fi
 }
 
 cw_state_index_clear() {
@@ -91,7 +99,13 @@ cw_new_generation() {
 }
 
 cw_manager_lock_acquire() {
-  if [ "${CW_E2E_MANAGER_LOCK_HELD:-0}" = 1 ]; then
+  _cw_lock_depth=${CW_E2E_MANAGER_LOCK_DEPTH:-0}
+  case $_cw_lock_depth in
+    '' | *[!0-9]*) _cw_lock_depth=0 ;;
+  esac
+  if [ "$_cw_lock_depth" -gt 0 ]; then
+    CW_E2E_MANAGER_LOCK_DEPTH=$((_cw_lock_depth + 1))
+    export CW_E2E_MANAGER_LOCK_DEPTH
     return 0
   fi
   if ! command -v flock > /dev/null 2>&1; then
@@ -106,24 +120,52 @@ cw_manager_lock_acquire() {
     return 1
   fi
   CW_E2E_MANAGER_LOCK_HELD=1
-  export CW_E2E_MANAGER_LOCK_HELD
+  CW_E2E_MANAGER_LOCK_DEPTH=1
+  export CW_E2E_MANAGER_LOCK_HELD CW_E2E_MANAGER_LOCK_DEPTH
 }
 
 cw_manager_lock_release() {
-  if [ "${CW_E2E_MANAGER_LOCK_HELD:-0}" != 1 ]; then
+  _cw_lock_depth=${CW_E2E_MANAGER_LOCK_DEPTH:-0}
+  case $_cw_lock_depth in
+    '' | *[!0-9]*) _cw_lock_depth=0 ;;
+  esac
+  if [ "$_cw_lock_depth" -le 0 ]; then
+    return 0
+  fi
+  if [ "$_cw_lock_depth" -gt 1 ]; then
+    CW_E2E_MANAGER_LOCK_DEPTH=$((_cw_lock_depth - 1))
+    export CW_E2E_MANAGER_LOCK_DEPTH
     return 0
   fi
   flock -u 7 2> /dev/null || true
   exec 7>&-
   CW_E2E_MANAGER_LOCK_HELD=0
-  export CW_E2E_MANAGER_LOCK_HELD
+  CW_E2E_MANAGER_LOCK_DEPTH=0
+  export CW_E2E_MANAGER_LOCK_HELD CW_E2E_MANAGER_LOCK_DEPTH
 }
 
 cw_run_dir_active() {
   _cw_run_dir_active=$1
-  [ -f "$_cw_run_dir_active/state/env" ] || return 1
-  [ "$(cw_state_env_value "$_cw_run_dir_active/state/env" \
-    CW_E2E_STARTED)" = 1 ]
+  if [ -f "$_cw_run_dir_active/state/env" ]; then
+    [ "$(cw_state_env_value "$_cw_run_dir_active/state/env" \
+      CW_E2E_STARTED)" = 1 ]
+    return $?
+  fi
+  if [ -f "$CW_E2E_STATE_DIR/current" ]; then
+    _cw_active_index_dir=$(sed -n 's/^evidence_dir=//p' \
+      "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+    if [ "$_cw_active_index_dir" = "$_cw_run_dir_active" ]; then
+      _cw_active_index_owned=$(sed -n 's/^owned=//p' \
+        "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+      _cw_active_index_started=$(sed -n 's/^started=//p' \
+        "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+      if [ "$_cw_active_index_owned" = 1 ] ||
+        [ "$_cw_active_index_started" = 1 ]; then
+        return 0
+      fi
+    fi
+  fi
+  return 1
 }
 
 cw_active_run_dir() {
@@ -191,7 +233,8 @@ cw_run_path() {
 }
 
 cw_state_write() {
-  mkdir -p "$CW_E2E_RUN_DIR/state"
+  mkdir -p "$CW_E2E_RUN_DIR/state" || return 1
+  _cw_state_write_rc=0
   {
     printf 'CW_E2E_RUN_ID=%s\n' "$(cw_sh_quote "$CW_E2E_RUN_ID")"
     printf 'CW_E2E_PROJECT=%s\n' "$(cw_sh_quote "$CW_E2E_PROJECT")"
@@ -219,14 +262,20 @@ cw_state_write() {
     printf 'CW_E2E_SIMULATION=%s\n' \
       "$(cw_sh_quote "${CW_E2E_SIMULATION:-true}")"
     if command -v cw_state_write_extra > /dev/null 2>&1; then
-      cw_state_write_extra
+      cw_state_write_extra || _cw_state_write_rc=$?
     fi
-  } > "$CW_E2E_RUN_DIR/state/env.tmp"
-  mv "$CW_E2E_RUN_DIR/state/env.tmp" "$CW_E2E_RUN_DIR/state/env"
+  } > "$CW_E2E_RUN_DIR/state/env.tmp" || _cw_state_write_rc=$?
+  if [ "$_cw_state_write_rc" -ne 0 ] ||
+    ! mv "$CW_E2E_RUN_DIR/state/env.tmp" "$CW_E2E_RUN_DIR/state/env"; then
+    rm -f "$CW_E2E_RUN_DIR/state/env.tmp"
+    cw_fail "could not persist run state"
+    return 1
+  fi
   if [ -n "${CW_E2E_RUN_ID:-}" ] && [ -n "${CW_E2E_PROJECT:-}" ] &&
     [ "${CW_E2E_SKIP_INDEX:-0}" != 1 ]; then
-    cw_state_index_write
+    cw_state_index_write || return 1
   fi
+  return 0
 }
 
 cw_state_load() {
@@ -280,12 +329,32 @@ cw_run_new() {
     "$CW_E2E_RUN_DIR/apisix" "$CW_E2E_RUN_DIR/etcd" \
     "$CW_E2E_RUN_DIR/logs" "$CW_E2E_RUN_DIR/down" \
     "$CW_E2E_RUN_DIR/up" "$CW_E2E_RUN_DIR/persistence"
-  mkdir -p "$CW_E2E_EVIDENCE_ROOT"
+  mkdir -p "$CW_E2E_EVIDENCE_ROOT" || return 1
+  _cw_run_skip_prev=${CW_E2E_SKIP_INDEX+x}
+  _cw_run_skip_old=${CW_E2E_SKIP_INDEX-}
+  CW_E2E_SKIP_INDEX=1
+  export CW_E2E_SKIP_INDEX
+  _cw_run_state_rc=0
+  cw_state_write || _cw_run_state_rc=$?
+  if [ "$_cw_run_skip_prev" = x ]; then
+    CW_E2E_SKIP_INDEX=$_cw_run_skip_old
+    export CW_E2E_SKIP_INDEX
+  else
+    unset CW_E2E_SKIP_INDEX
+  fi
+  [ "$_cw_run_state_rc" -eq 0 ] || return "$_cw_run_state_rc"
   _cw_run_pointer=${CW_E2E_RUN_POINTER:-$CW_E2E_EVIDENCE_ROOT/current}
-  printf '%s\n' "$CW_E2E_RUN_DIR" > "$_cw_run_pointer.tmp"
-  mv "$_cw_run_pointer.tmp" "$_cw_run_pointer"
-  cw_state_write
-  cw_state_index_write
+  printf '%s\n' "$CW_E2E_RUN_DIR" > "$_cw_run_pointer.tmp" || {
+    rm -f "$_cw_run_pointer.tmp"
+    return 1
+  }
+  if ! mv "$_cw_run_pointer.tmp" "$_cw_run_pointer"; then
+    rm -f "$_cw_run_pointer.tmp"
+    cw_fail "could not update the run pointer"
+    return 1
+  fi
+  cw_state_index_write || return 1
+  return 0
 }
 
 cw_run_open() {
@@ -297,9 +366,10 @@ cw_run_open() {
 }
 
 cw_project_containers() {
-  docker ps -a \
+  _cw_project_containers_out=$(docker ps -a \
     --filter "label=com.docker.compose.project=$CW_E2E_PROJECT" \
-    --format '{{.ID}} {{.Names}} {{.State}}' 2> /dev/null || true
+    --format '{{.ID}} {{.Names}} {{.State}}' 2> /dev/null) || return 1
+  printf '%s\n' "$_cw_project_containers_out" | sed '/^$/d'
 }
 
 cw_port_owner() {
@@ -609,11 +679,16 @@ cw_run_cycle() {
   cw_compose run --rm --no-deps -T "$@" \
     "${CW_E2E_CERTWARDEN_SERVICE:-certwarden}" run-cycle \
     > "$_cw_cycle_tmp" 2>&1 || _cw_cycle_rc=$?
-  cw_sanitize_to "cycles/$_cw_cycle_name.log" "$_cw_cycle_log" \
-    < "$_cw_cycle_tmp" || true
+  if ! cw_sanitize_to "cycles/$_cw_cycle_name.log" "$_cw_cycle_log" \
+    < "$_cw_cycle_tmp"; then
+    [ "$_cw_cycle_rc" -ne 0 ] || _cw_cycle_rc=1
+    rm -f "$_cw_cycle_log"
+  fi
   printf '%s\n' "$_cw_cycle_rc" > "$CW_E2E_RUN_DIR/cycles/$_cw_cycle_name.rc"
   printf '%s\n' "$_cw_cycle_rc" > "$CW_E2E_RUN_DIR/cycles/$_cw_cycle_name.exit"
-  cat "$_cw_cycle_log"
+  if [ -f "$_cw_cycle_log" ]; then
+    cat "$_cw_cycle_log"
+  fi
   rm -f "$_cw_cycle_tmp"
   return "$_cw_cycle_rc"
 }
@@ -688,8 +763,12 @@ cw_up_start() {
   mkdir -p "$CW_E2E_RUN_DIR/up"
   _cw_up_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_up_rc=0
-  _cw_up_foreign=$(cw_project_containers)
-  if [ -n "$_cw_up_foreign" ] && [ "${CW_E2E_OWNED:-0}" != 1 ]; then
+  _cw_up_foreign_rc=0
+  _cw_up_foreign=$(cw_project_containers) || _cw_up_foreign_rc=$?
+  if [ "$_cw_up_foreign_rc" -ne 0 ]; then
+    cw_fail "could not inspect compose containers before up"
+    _cw_up_rc=1
+  elif [ -n "$_cw_up_foreign" ] && [ "${CW_E2E_OWNED:-0}" != 1 ]; then
     cw_log "compose project $CW_E2E_PROJECT already exists and is not owned"
     _cw_up_rc=1
   else
@@ -700,8 +779,10 @@ cw_up_start() {
       CW_E2E_ALL_OWNS=1
       export CW_E2E_ALL_OWNS
     fi
-    cw_state_write
-    cw_compose build certwarden || _cw_up_rc=$?
+    cw_state_write || _cw_up_rc=$?
+    if [ "$_cw_up_rc" -eq 0 ]; then
+      cw_compose build certwarden || _cw_up_rc=$?
+    fi
     if [ "$_cw_up_rc" -eq 0 ]; then
       docker image inspect --format '{{json .}}' certwarden:e2e 2> /dev/null |
         jq '{id: .Id, tags: .RepoTags, created: .Created}' \
@@ -731,11 +812,13 @@ cw_up_start() {
     > "$CW_E2E_RUN_DIR/up/result.json"
   if [ "$_cw_up_rc" -ne 0 ]; then
     cw_collect_logs || true
-    cw_manifest_write "$_cw_up_rc" up || true
-    return "$_cw_up_rc"
   fi
-  cw_manifest_write 0 up || true
-  return 0
+  _cw_up_manifest_rc=0
+  cw_manifest_write "$_cw_up_rc" up || _cw_up_manifest_rc=$?
+  if [ "$_cw_up_rc" -eq 0 ] && [ "$_cw_up_manifest_rc" -ne 0 ]; then
+    _cw_up_rc=$_cw_up_manifest_rc
+  fi
+  return "$_cw_up_rc"
 }
 
 cw_cmd_up() {
@@ -822,17 +905,34 @@ cw_cmd_up_locked() {
   _cw_up_log_tmp=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/up.log
   _cw_up_rc=0
   cw_up_start > "$_cw_up_log_tmp" 2>&1 || _cw_up_rc=$?
-  cw_sanitize_to up.log "$CW_E2E_RUN_DIR/up.log" \
-    < "$_cw_up_log_tmp" || true
+  if ! cw_sanitize_to up.log "$CW_E2E_RUN_DIR/up.log" \
+    < "$_cw_up_log_tmp"; then
+    [ "$_cw_up_rc" -ne 0 ] || _cw_up_rc=1
+    rm -f "$CW_E2E_RUN_DIR/up.log"
+  fi
   printf '%s\n' "$_cw_up_rc" > "$CW_E2E_RUN_DIR/up.exit"
-  cat "$CW_E2E_RUN_DIR/up.log"
+  if [ -f "$CW_E2E_RUN_DIR/up.log" ]; then
+    cat "$CW_E2E_RUN_DIR/up.log"
+  fi
   rm -f "$_cw_up_log_tmp"
-  cw_manifest_write "$_cw_up_rc" up || true
+  _cw_up_manifest_rc=0
+  cw_manifest_write "$_cw_up_rc" up || _cw_up_manifest_rc=$?
+  if [ "$_cw_up_rc" -eq 0 ] && [ "$_cw_up_manifest_rc" -ne 0 ]; then
+    _cw_up_rc=$_cw_up_manifest_rc
+  fi
   cw_security_gate "$_cw_up_rc" || _cw_up_rc=$?
   return "$_cw_up_rc"
 }
 
 cw_cmd_drive() {
+  cw_manager_lock_acquire || return 1
+  _cw_cmd_drive_outer_rc=0
+  cw_cmd_drive_locked "$@" || _cw_cmd_drive_outer_rc=$?
+  cw_manager_lock_release
+  return "$_cw_cmd_drive_outer_rc"
+}
+
+cw_cmd_drive_locked() {
   if command -v cw_cluster_cmd_drive > /dev/null 2>&1; then
     cw_cluster_cmd_drive "$@"
     return
@@ -894,14 +994,26 @@ cw_cmd_drive() {
     if [ "$_cw_drive_rc" -ne 0 ]; then
       break
     fi
-    cw_cmd_collect || true
+    cw_cmd_collect || _cw_drive_rc=$?
   done
-  cw_manifest_write "$_cw_drive_rc" drive || true
+  _cw_drive_manifest_rc=0
+  cw_manifest_write "$_cw_drive_rc" drive || _cw_drive_manifest_rc=$?
+  if [ "$_cw_drive_rc" -eq 0 ] && [ "$_cw_drive_manifest_rc" -ne 0 ]; then
+    _cw_drive_rc=$_cw_drive_manifest_rc
+  fi
   cw_security_gate "$_cw_drive_rc" || _cw_drive_rc=$?
   return "$_cw_drive_rc"
 }
 
 cw_cmd_collect() {
+  cw_manager_lock_acquire || return 1
+  _cw_cmd_collect_outer_rc=0
+  cw_cmd_collect_locked || _cw_cmd_collect_outer_rc=$?
+  cw_manager_lock_release
+  return "$_cw_cmd_collect_outer_rc"
+}
+
+cw_cmd_collect_locked() {
   if command -v cw_cluster_cmd_collect > /dev/null 2>&1; then
     cw_cluster_cmd_collect
     return
@@ -944,10 +1056,14 @@ cw_cmd_collect() {
     cw_record_apisix 1 || true
     cw_record_apisix 2 || true
   fi
-  cw_collect_logs || true
-  cw_manifest_write 0 collect || true
   _cw_collect_rc=0
-  cw_security_gate 0 || _cw_collect_rc=$?
+  cw_collect_logs || _cw_collect_rc=$?
+  if [ "$_cw_collect_rc" -eq 0 ]; then
+    cw_manifest_write 0 collect || _cw_collect_rc=$?
+  else
+    cw_manifest_write "$_cw_collect_rc" collect || true
+  fi
+  cw_security_gate "$_cw_collect_rc" || _cw_collect_rc=$?
   return "$_cw_collect_rc"
 }
 
@@ -958,7 +1074,11 @@ cw_cmd_doctor() {
   fi
   _cw_doctor_rc=0
   cw_doctor || _cw_doctor_rc=$?
-  cw_manifest_write "$_cw_doctor_rc" doctor || true
+  _cw_doctor_manifest_rc=0
+  cw_manifest_write "$_cw_doctor_rc" doctor || _cw_doctor_manifest_rc=$?
+  if [ "$_cw_doctor_rc" -eq 0 ] && [ "$_cw_doctor_manifest_rc" -ne 0 ]; then
+    _cw_doctor_rc=$_cw_doctor_manifest_rc
+  fi
   cw_security_gate "$_cw_doctor_rc" || _cw_doctor_rc=$?
   return "$_cw_doctor_rc"
 }
@@ -982,10 +1102,13 @@ cw_cmd_down_locked() {
     return 0
   fi
   if [ ! -d "$_cw_down_candidate" ]; then
-    cw_down_missing_state_check "$_cw_down_candidate"
-    return $?
-  fi
-  if [ -f "$_cw_down_candidate/state/env" ]; then
+    if cw_state_load_index_for_dir "$_cw_down_candidate"; then
+      cw_log "recovered run state from the shared index"
+    else
+      cw_down_missing_state_check "$_cw_down_candidate"
+      return $?
+    fi
+  elif [ -f "$_cw_down_candidate/state/env" ]; then
     if ! cw_run_open; then
       cw_fail "could not load run state from $_cw_down_candidate"
       return 1
@@ -1011,16 +1134,27 @@ cw_cmd_down_locked() {
       else
         _cw_down_rc=$?
       fi
-      cw_sanitize_to down/down.log "$CW_E2E_RUN_DIR/down/down.log" \
-        < "$_cw_down_tmp" || true
+      if ! cw_sanitize_to down/down.log \
+        "$CW_E2E_RUN_DIR/down/down.log" < "$_cw_down_tmp"; then
+        [ "$_cw_down_rc" -ne 0 ] || _cw_down_rc=1
+        rm -f "$CW_E2E_RUN_DIR/down/down.log"
+      fi
       rm -f "$_cw_down_tmp"
       if [ "$_cw_down_rc" -eq 0 ]; then
-        _cw_down_remaining_containers=$(cw_project_containers)
-        _cw_down_remaining_volumes=$(cw_project_volumes)
-        if [ -n "$_cw_down_remaining_containers" ] ||
-          [ -n "$_cw_down_remaining_volumes" ]; then
+        _cw_down_remaining_containers=$(cw_project_containers) ||
+          _cw_down_rc=$?
+        if [ "$_cw_down_rc" -eq 0 ]; then
+          _cw_down_remaining_volumes=$(cw_project_volumes) ||
+            _cw_down_rc=$?
+        fi
+        if [ "$_cw_down_rc" -eq 0 ] &&
+          { [ -n "${_cw_down_remaining_containers:-}" ] ||
+            [ -n "${_cw_down_remaining_volumes:-}" ]; }; then
           cw_fail "compose project $CW_E2E_PROJECT still has containers or volumes after down"
           _cw_down_rc=1
+        fi
+        if [ "$_cw_down_rc" -ne 0 ]; then
+          cw_fail "could not verify compose cleanup for $CW_E2E_PROJECT"
         fi
       fi
     fi
@@ -1041,24 +1175,33 @@ cw_cmd_down_locked() {
     _cw_down_skip_old=${CW_E2E_SKIP_INDEX-}
     CW_E2E_SKIP_INDEX=1
     export CW_E2E_SKIP_INDEX
-    cw_state_write
+    if ! cw_state_write; then
+      _cw_down_rc=1
+      cw_fail "could not persist stopped run state; preserving index for cleanup retry"
+    fi
     if [ "$_cw_down_skip_prev" = x ]; then
       CW_E2E_SKIP_INDEX=$_cw_down_skip_old
       export CW_E2E_SKIP_INDEX
     else
       unset CW_E2E_SKIP_INDEX
     fi
-    cw_state_index_clear
-    case ${CW_E2E_TMP:-} in
-      "${TMPDIR:-/tmp}"/certwarden-e2e-*) rm -rf "$CW_E2E_TMP" ;;
-    esac
+    if [ "$_cw_down_rc" -eq 0 ]; then
+      cw_state_index_clear
+      case ${CW_E2E_TMP:-} in
+        "${TMPDIR:-/tmp}"/certwarden-e2e-*) rm -rf "$CW_E2E_TMP" ;;
+      esac
+    fi
   fi
   jq -n --argjson rc "$_cw_down_rc" \
     --arg project "$CW_E2E_PROJECT" \
     --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{rc: $rc, project: $project, finished_at: $finished_at}' \
     > "$CW_E2E_RUN_DIR/down/result.json"
-  cw_manifest_write "$_cw_down_rc" down || true
+  _cw_down_manifest_rc=0
+  cw_manifest_write "$_cw_down_rc" down || _cw_down_manifest_rc=$?
+  if [ "$_cw_down_rc" -eq 0 ] && [ "$_cw_down_manifest_rc" -ne 0 ]; then
+    _cw_down_rc=$_cw_down_manifest_rc
+  fi
   cw_security_gate "$_cw_down_rc" || _cw_down_rc=$?
   return "$_cw_down_rc"
 }
@@ -1082,7 +1225,12 @@ cw_all_exit() {
   if [ "$_cw_all_status" -eq 0 ] && [ "$_cw_all_down_rc" -ne 0 ]; then
     _cw_all_status=$_cw_all_down_rc
   fi
-  cw_manifest_write "$_cw_all_status" "${CW_E2E_ALL_COMMAND:-all}" || true
+  _cw_all_manifest_rc=0
+  cw_manifest_write "$_cw_all_status" "${CW_E2E_ALL_COMMAND:-all}" ||
+    _cw_all_manifest_rc=$?
+  if [ "$_cw_all_status" -eq 0 ] && [ "$_cw_all_manifest_rc" -ne 0 ]; then
+    _cw_all_status=$_cw_all_manifest_rc
+  fi
   cw_security_gate "$_cw_all_status" || _cw_all_status=$?
   exit "$_cw_all_status"
 }

@@ -267,9 +267,9 @@ coverage report. There is no per-ticket workflow.
 `tests/e2e/coverage.sh` consumes `pr-registration.json`, #19/#20/#23
 `*.tier.json`, #20 `metadata.json`, and #21 `*.meta` plus the current run
 evidence. It writes `coverage.json` and `coverage.md`; present runs require
-clean private-key records and a successful final manifest/no-op completion,
-and the nightly workflow passes `--nightly-result` so its generator failure
-gates the report:
+clean private-key records and a successful final cleanup manifest, and the
+nightly workflow passes single/cluster job results and `--nightly-result` so
+a failed or missing artifact gates the layer as `failed`:
 
 ```sh
 sh tests/e2e/coverage.sh \

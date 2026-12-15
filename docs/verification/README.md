@@ -174,13 +174,16 @@ those external prerequisites.
   private-key blocks are redacted or the containing file is removed.
 - `manifest.json` records the run, command result, Cycle results, doctor
   result, and hashes of the retained evidence. Coverage requires a present
-  run's final manifest to report `result: success` and `exit_code: 0` as well
-  as a clean scan record; scenario rows keep `asserted_result` separate from
-  the effective gated `result`.
+  run's final cleanup manifest (`command` `all`, `nightly`, `restart-matrix`,
+  or `down`) to report `result: success` and `exit_code: 0` as well as a clean
+  scan record; scenario rows keep `asserted_result` separate from the
+  effective gated `result`.
 - `coverage.sh` exits non-zero when any tier or scenario is `failed`.
-  `unverified` entries alone do not fail the report. The nightly workflow
-  passes its generator result with `--nightly-result`, so a workflow failure
-  gates the cluster and nightly report.
+  `unverified` entries alone do not fail the report. Explicit missing
+  `--single-run`/`--cluster-run` paths are errors. The nightly workflow
+  passes single-node and cluster job result metadata plus its generator result
+  with `--nightly-result`, so failed jobs or missing evidence artifacts gate
+  the corresponding layer as `failed`.
 - A successful `down/result.json` proves cleanup ran. The continued presence
   of the evidence directory and manifest proves cleanup preserved evidence.
   New attempts reject non-empty existing run directories; run state operations

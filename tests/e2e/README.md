@@ -161,9 +161,13 @@ simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout. The script exits non-zero if a
 tier or scenario is `failed`; `unverified` alone does not fail the report.
-A present run must have a clean private-key scan record and a final manifest
-`result: success`/`exit_code: 0`; missing records are failures, and scenarios
-whose run failed security or final completion are effective `failed` while
-keeping their original `asserted_result`. The nightly workflow also passes
-its generator result with `--nightly-result` so a final workflow failure gates
-the cluster and nightly tiers.
+A present run must have a clean private-key scan record and a final cleanup
+manifest (`command` `all`, `nightly`, `restart-matrix`, or `down`) with
+`result: success` and `exit_code: 0`; missing records are failures, and
+scenarios whose run failed security or final completion are effective `failed`
+while keeping their original `asserted_result`. Explicit `--single-run` or
+`--cluster-run` paths that do not exist are input errors. The nightly workflow
+passes single-node and cluster job results with `--single-result`/
+`--cluster-result` plus its generator result with `--nightly-result`, so a
+missing artifact or failed job still gates that layer as `failed` instead of
+`unverified`.
