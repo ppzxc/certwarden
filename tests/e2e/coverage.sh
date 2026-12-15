@@ -35,6 +35,7 @@ Options:
 
 Scenario metadata inputs:
   - issue #18 PR registration: scenarios/pr-registration.json
+  - issue #14 domain expansion: scenarios/domain-expansion.tier.json
   - issue #19 per-scenario *.tier.json
   - issue #20 metadata.json plus per-scenario *.tier.json
   - issue #21 per-scenario *.meta
@@ -442,8 +443,8 @@ domain-expansion|14|A one-domain Certificate is replaced by a two-domain Certifi
 renewal|15|The next due Cycle replaces the serving Certificate and fingerprint.
 keep|17|A non-due Cycle performs no ACME call and no SSL write.
 recovery|15|Deploy-only recovery converges APISIX without ACME after a write failure.
-restart-process|17|Process restart keeps containers, volumes, Certificate, issued copy, and SSL resource.
-recreate-preserve|17|Forced container recreation changes container IDs but preserves volumes and state.
+restart-process|17|Process restart keeps containers, volumes, and state through a keep Cycle, then forced DNS-01 renewal replaces the Certificate.
+recreate-preserve|17|Forced recreation changes container IDs but preserves volumes and state through a keep Cycle, then forced DNS-01 renewal replaces the Certificate.
 reinit-volumes|17|Volume deletion starts empty and performs a fresh first issuance.
 EOF
 jq -s '.' "$tmp/single-scenarios.jsonl" > "$tmp/single-scenarios.json"

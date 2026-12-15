@@ -31,6 +31,7 @@
     "named volumes, issued copy, SSL resource, and serving fingerprint survive",
     "etcd quorum and one shared APISIX fingerprint are restored",
     "a keep Cycle performs no ACME call and no SSL write",
+    "a forced DNS-01 renewal then replaces every serving fingerprint and the issued copy",
     "the lock is clear"
   ]
 }

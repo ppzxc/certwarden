@@ -11,9 +11,10 @@
 
 The operator changes the shared Domain set and runs a write-required Cycle on another Node. The observable end state is:
 
-- `scenarios/domain-expansion/result.json` has `result: "success"`, `before_domains: ["alpha.certwarden.test"]`, and both names in `after_domains`.
+- `scenarios/domain-expansion/result.json` has `result: "success"`, `tier: "nightly"`, `topology: "single-host-3-node-simulation"`, `simulation: true`, `before_domains: ["alpha.certwarden.test"]`, and both names in `after_domains`.
 - All three APISIX endpoints serve the new fingerprint and the Certificate covers both names.
 - Every APISIX Admin view shows one SSL resource with `snis: ["alpha.certwarden.test", "beta.certwarden.test"]`.
+- The issued copy's `fullchain_sha256` equals the expanded serving Certificate fingerprint.
 - `features/domain-expansion.json` has `result: "success"` and `rc: 0`.
 - `security/private-key-scan.txt` says `private key scan: clean`.
 
@@ -49,7 +50,7 @@ sh tests/e2e/cluster/run.sh down
 
 ```sh
 run=$(cat .e2e-evidence/cluster-current)
-jq -e '.result == "success" and .rc == 0 and .before_sha256 != .after_sha256' "$run/scenarios/domain-expansion/result.json"
+jq -e '.result == "success" and .rc == 0 and .tier == "nightly" and .topology == "single-host-3-node-simulation" and .simulation == true and .before_sha256 != .after_sha256 and .issued_fullchain_sha256 == .after_sha256' "$run/scenarios/domain-expansion/result.json"
 jq -e '.result == "success" and .rc == 0' "$run/features/domain-expansion.json"
 for n in 1 2 3; do
   jq -e '.snis == ["alpha.certwarden.test", "beta.certwarden.test"]' "$run/apisix/ssl-1-apisix$n.json"

@@ -24,9 +24,9 @@ deleting volumes, then starts a keep Cycle. The observable end state is:
   and volumes.
 - `persistence/keep-after-process-restart-result.json` proves the post-restart
   Cycle made no ACME call and no Admin write.
-- The same result records `renewal_rc: 0` and a non-empty
-  `renewed_fingerprint`; the renewed serving fingerprint differs from the
-  pre-restart fingerprint.
+- `persistence/restart-process-result.json` records `renewal_rc: 0` and a
+  non-empty `renewed_fingerprint`; the renewed serving fingerprint differs
+  from the pre-restart fingerprint.
 - `features/restart-process.json` reports `result: "success"` and `rc: 0`.
 
 ## 하네스 구동법

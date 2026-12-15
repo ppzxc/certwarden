@@ -136,6 +136,27 @@ cw_cluster_assert_single_ssl() {
   done
 }
 
+cw_cluster_assert_ssl_snis() {
+  _cw_cluster_snis_id=$1
+  shift
+  _cw_cluster_snis_expected=$(printf '%s\n' "$@" | jq -R . | jq -s .)
+  for _cw_cluster_snis_port in \
+    "$CW_E2E_APISIX1_ADMIN_PORT" \
+    "$CW_E2E_APISIX2_ADMIN_PORT" \
+    "$CW_E2E_APISIX3_ADMIN_PORT"
+  do
+    _cw_cluster_snis_json=$(cw_cluster_admin_request_for \
+      "$_cw_cluster_snis_port" "$CW_E2E_ADMIN_KEY" \
+      "/apisix/admin/ssls/$_cw_cluster_snis_id") || return 1
+    printf '%s' "$_cw_cluster_snis_json" | jq -e \
+      --argjson expected "$_cw_cluster_snis_expected" \
+      '.value.snis == $expected' > /dev/null || {
+        cw_fail "SSL resource SNIs do not match on Admin port $_cw_cluster_snis_port: $*"
+        return 1
+      }
+  done
+}
+
 cw_cluster_record_apisix() {
   _cw_record_apisix_node=$1
   _cw_record_apisix_port=$2

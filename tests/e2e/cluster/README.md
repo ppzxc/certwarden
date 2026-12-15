@@ -39,9 +39,10 @@ sh tests/e2e/cluster/run.sh all       # all of the above (default)
 (`first-issuance`, `initial-issuance`), `contexts` (`context-cycles`),
 `renewal` (`cluster-renewal`), `propagation`
 (`three-apisix-propagation`), `etcd-one-member-down`, `etcd-quorum-loss`,
-`etcd-rolling-restart`, `etcd-quorum-nightly`, and `all`. It never tears the
-environment down. `up` starts the long-running services only; Certwarden
-contexts run on demand through `docker compose run`.
+`etcd-rolling-restart`, `etcd-quorum-nightly`, `domain-expansion`
+(`domain-change`), and `all`. It never tears the environment down. `up`
+starts the long-running services only; Certwarden contexts run on demand
+through `docker compose run`.
 
 ## Scenarios
 
@@ -58,6 +59,9 @@ Reusable scenario modules live in `scenarios/`:
 - `renewal.sh`: runs a Cycle on the third Node under renewal conditions,
   requires DNS-01 through challtestsrv, and waits until every APISIX serves
   the same new fingerprint with no old fingerprint left.
+- `domain-expansion.sh`: resets only the harness-owned SSL/issued IDs, adds a
+  second Domain set name through forced DNS-01 renewal, and verifies one SSL
+  resource, the issued copy, and all three APISIX serving endpoints.
 - `restart-helpers.sh` / `restart-bodies.sh`: shared restart assertions and
   lifecycle bodies used by `restart-matrix.sh`.
 

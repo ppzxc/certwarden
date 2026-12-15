@@ -12,9 +12,10 @@
 
 The operator changes the Domain set and runs a write-required Cycle. The observable end state is:
 
-- `scenarios/domain-expansion/result.json` has `result: "success"`, `before_domains: ["alpha.certwarden.test"]`, and both names in `after_domains`.
+- `scenarios/domain-expansion/result.json` has `result: "success"`, `tier: "pr"`, `topology: "single-node-bridge"`, `simulation: true`, `before_domains: ["alpha.certwarden.test"]`, and both names in `after_domains`.
 - The serving Certificate covers both names and its fingerprint differs from the one-domain Certificate.
 - The single SSL resource has `snis: ["alpha.certwarden.test", "beta.certwarden.test"]`.
+- The issued copy's `fullchain_sha256` equals the expanded serving Certificate fingerprint.
 - `features/domain-expansion.json` has `result: "success"` and `rc: 0`.
 - `security/private-key-scan.txt` says `private key scan: clean`.
 
@@ -40,11 +41,12 @@ sh tests/e2e/run.sh collect
 sh tests/e2e/run.sh down
 ```
 
-`make test-e2e` also runs this feature after the other single-Node features. Verify the retained evidence:
+`make test-e2e` also runs this feature second, immediately after first
+issuance and before renewal. Verify the retained evidence:
 
 ```sh
 run=$(cat .e2e-evidence/current)
-jq -e '.result == "success" and .rc == 0 and .before_sha256 != .after_sha256' "$run/scenarios/domain-expansion/result.json"
+jq -e '.result == "success" and .rc == 0 and .tier == "pr" and .topology == "single-node-bridge" and .simulation == true and .before_sha256 != .after_sha256 and .issued_fullchain_sha256 == .after_sha256' "$run/scenarios/domain-expansion/result.json"
 jq -e '.result == "success" and .rc == 0' "$run/features/domain-expansion.json"
 jq -e '.snis == ["alpha.certwarden.test", "beta.certwarden.test"]' "$run/apisix/ssl-1.json"
 cat "$run/security/private-key-scan.txt"

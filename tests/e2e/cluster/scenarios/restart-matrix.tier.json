@@ -40,7 +40,8 @@
   "assertions": [
     "process restart, volume-preserving recreate, and volume-deleting reinitialization are distinct scenarios",
     "each restart mode reaches etcd quorum, one shared APISIX fingerprint, and a clear lock",
-    "volume-preserving modes keep the issued copy, SSL resource, and fingerprint without ACME",
+    "volume-preserving modes keep the issued copy, SSL resource, and fingerprint during the keep Cycle without ACME",
+    "process restart and volume-preserving recreate then force DNS-01 renewal and replace every serving fingerprint",
     "volume deletion starts empty and performs a fresh first issuance"
   ]
 }

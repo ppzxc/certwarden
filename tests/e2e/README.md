@@ -16,8 +16,8 @@ sh tests/e2e/run.sh all                # up, doctor, drive all, collect, down
 `make test-e2e` still runs `all`. `drive` accepts `issuance`
 (`first-issuance`, `initial-issuance`), `renewal`, `recovery`
 (`deploy-recovery`), `keep`, `restart-process`, `recreate-preserve`,
-`reinit-volumes`, `domain-expansion`, and `all`. It never tears the
-environment down.
+`reinit-volumes`, `domain-expansion` (`domain-change`), and `all`. It never
+tears the environment down.
 
 The persistence scenarios prove different restart semantics:
 
@@ -122,9 +122,10 @@ fingerprints, issued metadata, and lock state.
 
 The unified `.github/workflows/e2e-nightly.yml` runs on a schedule and via
 `workflow_dispatch`. It runs Bats, single-Node E2E, the full #18-#21 cluster
-failure matrix, and the #23 restart matrix, then always uploads per-tier
-evidence and a coverage report. It is the only nightly/manual workflow; do
-not add per-ticket workflows.
+failure matrix, the #23 restart matrix, and the #14 follow-up
+`domain-expansion` scenario, then always uploads per-tier evidence and a
+coverage report. It is the only nightly/manual workflow; do not add
+per-ticket workflows.
 
 Local equivalents:
 
@@ -135,8 +136,8 @@ make test-e2e-coverage          # coverage.json + coverage.md
 ```
 
 `tests/e2e/coverage.sh` consumes the PR registration, #19/#20/#23
-`*.tier.json`, #20 `metadata.json`, #21 `*.meta`, and the current run
-evidence. The report separates Bats, single Node, single-host cluster
+`*.tier.json`, the #14 `domain-expansion.tier.json`, #20 `metadata.json`,
+#21 `*.meta`, and the current run evidence. The report separates Bats, single Node, single-host cluster
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout.

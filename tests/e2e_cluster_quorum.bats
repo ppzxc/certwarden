@@ -156,7 +156,7 @@ EOF
 
 @test "write-required Cycle log must show ACME success" {
   log=$BATS_TEST_TMPDIR/cycle.log
-  printf 'Cert success\n' >"$log"
+  printf 'Cert success.\n' >"$log"
   run cw_scenario_assert_write_required "$log"
   [ "$status" -eq 0 ]
 

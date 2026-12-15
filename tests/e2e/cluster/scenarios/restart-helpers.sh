@@ -332,15 +332,7 @@ cw_scenario_restart_renew() {
     > /dev/null || return 1
   _cw_restart_renew_log=$CW_E2E_RUN_DIR/cycles/$_cw_restart_renew_cycle.log
   cw_assert_no_cloudflare "$_cw_restart_renew_log" > /dev/null || return 1
-  grep -q 'Cert success' "$_cw_restart_renew_log" || {
-    cw_fail "post-restart Cycle did not complete ACME renewal"
-    return 1
-  }
-  grep -Eq 'dns_challtestsrv|Adding TXT value' \
-    "$_cw_restart_renew_log" || {
-      cw_fail "post-restart renewal did not use DNS-01"
-      return 1
-    }
+  cw_assert_acme_dns01_log "$_cw_restart_renew_log" || return 1
   cw_scenario_wait_changed_ports \
     "$_cw_restart_renew_name" post-restart-renewal \
     "$_cw_restart_renew_sni" "$_cw_restart_renew_old" \
@@ -357,10 +349,19 @@ cw_scenario_restart_renew() {
     cw_fail "post-restart renewal did not change the fingerprint"
     return 1
   }
+  cw_cluster_assert_converged \
+    "$_cw_restart_renew_name-post-restart-renewal" \
+    "$_cw_restart_renew_sni" \
+    alpha.certwarden.test beta.certwarden.test || return 1
+  cw_cluster_assert_single_ssl || return 1
+  cw_cluster_assert_ssl_snis 1 \
+    alpha.certwarden.test beta.certwarden.test || return 1
   cw_cluster_assert_issued_namespace > /dev/null || return 1
   cw_assert_issued_copy 1 > /dev/null || return 1
   cw_assert_lock_clear > /dev/null || return 1
   cw_record_issued 1 > /dev/null || return 1
+  cw_assert_issued_fingerprint \
+    "$CW_E2E_RUN_DIR/issued/1.json" "$_cw_restart_renew_new" || return 1
   cw_record_lock > /dev/null || return 1
   cw_cluster_record_etcd > /dev/null || true
   cw_cluster_record_apisix_all > /dev/null || true

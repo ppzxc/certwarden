@@ -24,9 +24,9 @@ starts a keep Cycle. The observable end state is:
   container IDs and the same volumes and issuance state.
 - `persistence/keep-after-recreate-preserve-result.json` proves no ACME call,
   unchanged fingerprint, issued copy, and SSL update time.
-- The same result records `renewal_rc: 0` and a non-empty
-  `renewed_fingerprint`; the renewed serving fingerprint differs from the
-  pre-recreate fingerprint.
+- `persistence/recreate-preserve-result.json` records `renewal_rc: 0` and a
+  non-empty `renewed_fingerprint`; the renewed serving fingerprint differs
+  from the pre-recreate fingerprint.
 - `features/recreate-preserve.json` reports `result: "success"` and `rc: 0`.
 
 ## 하네스 구동법

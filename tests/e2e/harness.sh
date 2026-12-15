@@ -360,6 +360,16 @@ cw_assert_domains() {
   done
 }
 
+cw_assert_not_domain() {
+  _cw_assert_not_cert=$1
+  _cw_assert_not_domain=$2
+  if openssl x509 -in "$_cw_assert_not_cert" -noout \
+    -checkhost "$_cw_assert_not_domain" > /dev/null 2>&1; then
+    cw_fail "Certificate unexpectedly covers $_cw_assert_not_domain"
+    return 1
+  fi
+}
+
 cw_assert_p384() {
   openssl x509 -in "$1" -noout -text 2> /dev/null |
     grep -q 'ASN1 OID: secp384r1' || {
@@ -400,6 +410,21 @@ cw_assert_issued_copy() {
       (.kvs | length) == 1 and ((.kvs[0].lease // 0) == 0)
     ' > /dev/null || {
       cw_fail "issued copy $_cw_assert_issued_id has a lease"
+      return 1
+    }
+}
+
+cw_assert_issued_fingerprint() {
+  _cw_issued_fp_file=$1
+  _cw_issued_fp_expected=$2
+  _cw_issued_fp_actual=$(jq -er '.fullchain_sha256 // empty' \
+    "$_cw_issued_fp_file") || {
+      cw_fail "issued copy fingerprint is unavailable"
+      return 1
+    }
+  [ -n "$_cw_issued_fp_actual" ] &&
+    [ "$_cw_issued_fp_actual" = "$_cw_issued_fp_expected" ] || {
+      cw_fail "issued copy does not match the serving Certificate"
       return 1
     }
 }
@@ -464,6 +489,45 @@ cw_assert_no_acme_log() {
     cw_fail "ACME was invoked during a keep Cycle"
     return 1
   fi
+}
+
+cw_log_has_acme_success() {
+  grep -Eq 'Cert success\.?' "$1"
+}
+
+cw_log_has_dns01_txt() {
+  grep -q 'Adding TXT value:' "$1"
+}
+
+cw_assert_acme_dns01_log() {
+  _cw_acme_dns01_log=$1
+  [ -f "$_cw_acme_dns01_log" ] || {
+    cw_fail "ACME Cycle log is missing"
+    return 1
+  }
+  cw_log_has_acme_success "$_cw_acme_dns01_log" || {
+    cw_fail "Cycle did not complete ACME issuance"
+    return 1
+  }
+  cw_log_has_dns01_txt "$_cw_acme_dns01_log" || {
+    cw_fail "Cycle did not use DNS-01"
+    return 1
+  }
+}
+
+cw_assert_ssl_snis() {
+  _cw_assert_ssl_id=$1
+  shift
+  _cw_assert_ssl_json=$(cw_admin_request \
+    "$CW_E2E_ADMIN_KEY" "/apisix/admin/ssls/$_cw_assert_ssl_id") || return 1
+  _cw_assert_ssl_expected=$(printf '%s\n' "$@" |
+    jq -R . | jq -s .)
+  printf '%s' "$_cw_assert_ssl_json" | jq -e \
+    --argjson expected "$_cw_assert_ssl_expected" \
+    '.value.snis == $expected' > /dev/null || {
+      cw_fail "SSL resource SNIs do not match: $*"
+      return 1
+    }
 }
 
 cw_up_start() {

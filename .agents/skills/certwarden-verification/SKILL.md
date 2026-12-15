@@ -87,11 +87,12 @@ sh tests/e2e/run.sh drive recovery
 ```
 
 `drive` never tears the environment down. The `issuance` aliases are
-`first-issuance` and `initial-issuance`; the `recovery` alias is
-`deploy-recovery`. The remaining accepted aliases are `keep-noop`,
-`process-restart`, `recreate`, `volume-preserve`, `reinit`, and
-`volume-reinit`. Run `recovery` last in a shared run because its harness-owned
-failure injection stops Pebble and challtestsrv. Use the per-feature documents
+`first-issuance` and `initial-issuance`; the `domain-expansion` alias is
+`domain-change`; the `recovery` alias is `deploy-recovery`. The remaining
+accepted aliases are `keep-noop`, `process-restart`, `recreate`,
+`volume-preserve`, `reinit`, and `volume-reinit`. Run `recovery` last in a
+shared run because its harness-owned failure injection stops Pebble and
+challtestsrv. Use the per-feature documents
 under `docs/verification/` for prerequisites and observable end states.
 
 Each invocation writes a result file under `features/`; the persistence

@@ -3,7 +3,6 @@
   "scenario": "domain-expansion",
   "script": "domain-expansion.sh",
   "issue": 14,
-  "parent": 14,
   "tier": "nightly",
   "manual": true,
   "topology": "single-host-3-node-simulation",

@@ -708,11 +708,11 @@ cw_cluster_cycle_concurrent() {
 }
 
 cw_scenario_log_has_acme() {
-  grep -q 'Cert success\.' "$1"
+  cw_log_has_acme_success "$1"
 }
 
 cw_scenario_log_has_dns01() {
-  grep -q 'Adding TXT value:' "$1"
+  cw_log_has_dns01_txt "$1"
 }
 
 cw_scenario_log_has_occupied() {

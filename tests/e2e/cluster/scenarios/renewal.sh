@@ -77,10 +77,8 @@ cw_scenario_cluster_renewal() {
   cw_record_issued 1 || return 1
   _cw_renewal_issued_fp=$(jq -er '.fullchain_sha256 // empty' \
     "$CW_E2E_RUN_DIR/issued/1.json") || return 1
-  [ "$_cw_renewal_issued_fp" = "$_cw_renewal_after_fp" ] || {
-    cw_fail "issued copy does not match the renewed serving Certificate"
-    return 1
-  }
+  cw_assert_issued_fingerprint \
+    "$CW_E2E_RUN_DIR/issued/1.json" "$_cw_renewal_after_fp" || return 1
   _cw_renewal_after_recorded=$(cw_cluster_issued_recorded_at 1) || return 1
   cw_cluster_assert_single_ssl || return 1
   cw_assert_lock_clear || return 1

@@ -54,8 +54,8 @@ cat "$(cat .e2e-evidence/current)/security/private-key-scan.txt"
 | [Renewal](renewal.md) | `renewal` | The next due Cycle replaces the serving Certificate and fingerprint. |
 | [Keep](keep.md) | `keep` | A non-due Cycle performs no ACME call and no SSL write. |
 | [Deploy-only recovery](deploy-only-recovery.md) | `recovery` | After an SSL write failure and CA/DNS outage, the next Cycle deploys the issued copy without ACME. |
-| [Process restart](process-restart.md) | `restart-process` | etcd/APISIX process restarts keep container IDs, volumes, Certificate, issued copy, and SSL resource. |
-| [Volume-preserving recreate](volume-preserving-recreate.md) | `recreate-preserve` | Forced container recreation changes container IDs but preserves volumes and all issuance state. |
+| [Process restart](process-restart.md) | `restart-process` | etcd/APISIX process restarts keep container IDs, volumes, Certificate, issued copy, and SSL resource through a keep Cycle, then forced DNS-01 renewal replaces the Certificate. |
+| [Volume-preserving recreate](volume-preserving-recreate.md) | `recreate-preserve` | Forced container recreation changes container IDs but preserves volumes and state through a keep Cycle, then forced DNS-01 renewal replaces the Certificate. |
 | [Volume-deleting reinitialization](volume-deleting-reinitialization.md) | `reinit-volumes` | Deleting volumes removes old state and the next Cycle is a fresh first issuance, not recovery. |
 
 ## Cluster feature documents
@@ -123,8 +123,8 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | Renewal | Expiry and Renewal threshold branches; no live ACME | Live `drive renewal` after issuance; serving fingerprint changes | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Keep | Non-due/no-write branches; no live ACME | Live `drive keep`; no ACME and no Admin write | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Deploy-only recovery | Issued-copy-before-deploy and recovery branches; no live ACME | Live `drive recovery`; CA/DNS stopped, ACME unavailable, APISIX converges | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
-| Process restart | Harness snapshot/preservation assertions only | Live `drive restart-process`; same containers and volumes, state survives | Live cluster `drive cluster-restart-process`; etcd/APISIX process restart, state survives | Not proven; blocked | Not proven; manual gate |
-| Volume-preserving recreate | Harness snapshot/preservation assertions only | Live `drive recreate-preserve`; new containers, same volumes and state | Live cluster `drive cluster-recreate-preserve`; all containers replaced, volumes and state survive | Not proven; blocked | Not proven; manual gate |
+| Process restart | Harness snapshot/preservation assertions only | Live `drive restart-process`; same containers and volumes, state survives a keep Cycle, then forced DNS-01 renewal replaces the Certificate | Live cluster `drive cluster-restart-process`; etcd/APISIX process restart, state survives, then forced DNS-01 renewal converges | Not proven; blocked | Not proven; manual gate |
+| Volume-preserving recreate | Harness snapshot/preservation assertions only | Live `drive recreate-preserve`; new containers, same volumes and state through a keep Cycle, then forced DNS-01 renewal | Live cluster `drive cluster-recreate-preserve`; all containers replaced, volumes and state survive, then forced DNS-01 renewal converges | Not proven; blocked | Not proven; manual gate |
 | Volume-deleting reinitialization | Harness fresh-state assertions only | Live `drive reinit-volumes`; old volumes/state removed, new fingerprint and issuance time | Live cluster `drive cluster-reinit-volumes`; empty state and fresh first issuance | Not proven; blocked | Not proven; manual gate |
 | Simultaneous full-stack restart | Not applicable | Not applicable | Live cluster `drive cluster-restart-simultaneous`; quorum, one fingerprint, clear lock | Not proven; blocked | Not proven; manual gate |
 | Dependency-ordered restart | Not applicable | Not applicable | Live cluster `drive cluster-restart-ordered`; etcd ready, APISIX, then Certwardens | Not proven; blocked | Not proven; manual gate |
@@ -139,7 +139,7 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | Renewal | Renewal/expiry contracts; no live ACME | Single-Node renewal is separate | Live `drive all`; DNS-01 renewal and all three APISIX fingerprints change | Not proven; blocked | Not proven; manual gate |
 | Deploy-only recovery | Issued-copy/fencing/Admin proxy contracts; no live ACME | Single-Node recovery is separate | Live `scenario cross-node-deploy-recovery`; different Node deploys without ACME | Not proven; blocked | Not proven; manual gate |
 | Quorum and rolling restart | Quorum/Admin write/no-partial-write contracts; no live ACME | Not applicable | Live `drive etcd-one-member-down`, `drive etcd-quorum-loss`, `drive etcd-rolling-restart` | Not proven; blocked | Not proven; manual gate |
-| Restart matrix | Restart/recreate/reinit contracts; no live ACME | Single-Node restart modes are separate | Live `drive restart-matrix`; process/recreate/simultaneous/ordered/reinit | Not proven; blocked | Not proven; manual gate |
+| Restart matrix | Restart/recreate/reinit contracts; no live ACME | Single-Node restart modes are separate | Live `drive restart-matrix`; process/recreate keep then renew, simultaneous/ordered keep, reinit performs fresh issuance | Not proven; blocked | Not proven; manual gate |
 | APISIX/CA/DNS dependency failure | Failure/redaction/dependency contracts; no live ACME | Not applicable | Live `drive failure-recovery`; serving/state preserved and recovery converges | Not proven; blocked | Not proven; manual gate |
 | Cycle interruption | Signal/lease/proxy contracts; no live ACME | Not applicable | Live `scenario all`; SIGTERM/SIGKILL, lease revocation, cross-Node recovery | Not proven; blocked | Not proven; manual gate |
 
@@ -187,8 +187,8 @@ run uploads its evidence and a coverage report, including failed runs.
 
 `tests/e2e/coverage.sh` (or `make test-e2e-coverage`) writes `coverage.json`
 and `coverage.md`. It consumes the PR registration, #19/#20/#23
-`*.tier.json`, #20 `metadata.json`, #21 `*.meta`, and the current run
-evidence. The report separates Bats, single Node, single-host cluster
+`*.tier.json`, the #14 `domain-expansion.tier.json`, #20 `metadata.json`,
+#21 `*.meta`, and the current run evidence. The report separates Bats, single Node, single-host cluster
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout. The coverage matrix shows the
