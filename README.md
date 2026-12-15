@@ -15,15 +15,20 @@ disposable test topologies.
 Copy `conf/certwarden.env.example` to the untracked `.env`, fill in the
 required values (at least `CERTWARDEN_APISIX_ADMIN_KEY`, plus
 `CERTWARDEN_DOMAINS`, `CF_Token`, and ACME settings when a **Cycle** must
-issue), then start the long-running services and run one **Cycle** from host
-cron or a systemd timer:
+issue), initialize the pinned submodule so the image build has
+`third_party/acme.sh`, then build/start and run one **Cycle** from host cron or
+a systemd timer:
 
 ```sh
+git submodule update --init --recursive
+docker compose build certwarden
 docker compose up -d
 docker compose run --rm certwarden
 ```
 
-The `cycle` Compose profile keeps the one-shot Certwarden service out of
+`docker compose build certwarden` is required after code or configuration-key
+changes so the `certwarden:node` image matches the `.env` currently on the
+host. The `cycle` Compose profile keeps the one-shot Certwarden service out of
 `docker compose up -d`. Each **Node** needs its own host, etcd membership, and
 APISIX instance. See `conf/certwarden.env.example` for the configuration
 reference.
@@ -60,6 +65,59 @@ Certwarden keys:
 | `CERTWARDEN_APISIX_ADMIN_KEY` | APISIX Admin key; required |
 | `CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS` | APISIX Admin request timeout; defaults to `10` |
 | `CERTWARDEN_APISIX_SNIS` | Comma-separated SNIs; empty uses the **Domain set** |
+
+#### Migrating from unprefixed keys
+
+Unprefixed Certwarden keys are no longer read. Rename existing `.env` entries
+to the `CERTWARDEN_` names:
+
+| Previous key | Current key |
+| --- | --- |
+| `LOCK_BACKEND` | `CERTWARDEN_LOCK_BACKEND` |
+| `DEPLOY_TARGET` | `CERTWARDEN_DEPLOY_TARGET` |
+| `DOMAINS` | `CERTWARDEN_DOMAINS` |
+| `ACME_ACCOUNT_EMAIL` | `CERTWARDEN_ACME_ACCOUNT_EMAIL` |
+| `ACME_SERVER` | `CERTWARDEN_ACME_SERVER` |
+| `ACME_DNS_HOOK` | `CERTWARDEN_ACME_DNS_HOOK` |
+| `ACME_DNS_SLEEP` | `CERTWARDEN_ACME_DNS_SLEEP` |
+| `CA_BUNDLE` | `CERTWARDEN_ACME_CA_BUNDLE` |
+| `RENEW_THRESHOLD_DAYS` | `CERTWARDEN_RENEW_THRESHOLD_DAYS` |
+| `ETCD_ENDPOINTS` | `CERTWARDEN_ETCD_ENDPOINTS` |
+| `ETCD_LOCK_KEY` | `CERTWARDEN_ETCD_LOCK_KEY` |
+| `APISIX_ADMIN_URL` | `CERTWARDEN_APISIX_ADMIN_URL` |
+| `APISIX_ADMIN_KEY` | `CERTWARDEN_APISIX_ADMIN_KEY` |
+| `APISIX_ADMIN_TIMEOUT_SECONDS` | `CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS` |
+| `APISIX_SNIS` | `CERTWARDEN_APISIX_SNIS` |
+
+`CF_Token`, `AUTO_UPGRADE`, and `ETCDCTL_*` keep their names and need no
+migration.
+
+To switch an existing deployment without allowing two **Nodes** to hold
+different **Leader** locks:
+
+1. Stop scheduled **Cycles** on every **Node** and wait for any in-flight
+   **Cycle** to finish.
+2. Update every **Node** together. Rename all keys with the table above and
+   make sure every **Node** uses the same `CERTWARDEN_ETCD_LOCK_KEY` value. For
+   example, `ETCD_LOCK_KEY=/custom/lock` must become
+   `CERTWARDEN_ETCD_LOCK_KEY=/custom/lock`; if it was unset, either leave it
+   unset or explicitly set `/locks/certwarden`. Do not let some **Nodes**
+   default to `/locks/certwarden` while others still point to a custom key.
+3. Rebuild and switch the Certwarden image together with the `.env` change:
+
+   ```sh
+   docker compose build certwarden
+   docker compose up -d
+   ```
+
+   An old `certwarden:node` image does not read the new keys and exits before
+   acquiring the lock while APISIX can still look healthy.
+4. Run one manual **Cycle** on a **Node** and confirm its exit code and result
+   match the intended keep/issue/renew action. Verify the shared etcd lock and
+   APISIX **SSL resource** before resuming scheduled **Cycles** on all
+   **Nodes**.
+5. To roll back, stop schedules again and revert the `.env` keys and image
+   together; do not run mixed old/new images or key names across **Nodes**.
 
 ## Development
 
