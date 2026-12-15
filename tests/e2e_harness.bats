@@ -685,3 +685,11 @@ JSON
     esac
   done
 }
+
+@test "certificate hostname checks reject mismatches across OpenSSL versions" {
+  cw_cert_covers_host \
+    "$CERTWARDEN_ROOT/tests/fixtures/expiry-cert.pem" example.com
+  run cw_cert_covers_host \
+    "$CERTWARDEN_ROOT/tests/fixtures/expiry-cert.pem" other.example
+  [ "$status" -ne 0 ]
+}

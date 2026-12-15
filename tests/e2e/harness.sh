@@ -331,8 +331,7 @@ cw_wait_cert() {
   while :; do
     if cw_fetch_cert "$_cw_wait_cert_sni" "$_cw_wait_cert_out" &&
       [ -s "$_cw_wait_cert_out" ] &&
-      openssl x509 -in "$_cw_wait_cert_out" -noout \
-        -checkhost "$_cw_wait_cert_sni" > /dev/null 2>&1; then
+      cw_cert_covers_host "$_cw_wait_cert_out" "$_cw_wait_cert_sni"; then
       return 0
     fi
     _cw_wait_cert_i=$((_cw_wait_cert_i + 1))
@@ -352,10 +351,10 @@ cw_wait_cert_without() {
   while :; do
     if cw_fetch_cert "$_cw_wait_without_sni" "$_cw_wait_without_out" &&
       [ -s "$_cw_wait_without_out" ] &&
-      openssl x509 -in "$_cw_wait_without_out" -noout \
-        -checkhost "$_cw_wait_without_sni" > /dev/null 2>&1 &&
-      ! openssl x509 -in "$_cw_wait_without_out" -noout \
-        -checkhost "$_cw_wait_without_domain" > /dev/null 2>&1; then
+      cw_cert_covers_host \
+        "$_cw_wait_without_out" "$_cw_wait_without_sni" &&
+      ! cw_cert_covers_host \
+        "$_cw_wait_without_out" "$_cw_wait_without_domain"; then
       return 0
     fi
     _cw_wait_without_i=$((_cw_wait_without_i + 1))
@@ -371,23 +370,34 @@ cw_fingerprint() {
   openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/^.*=//'
 }
 
+# OpenSSL 3.0 prints a hostname mismatch but still exits 0 for -checkhost,
+# so the diagnostic text is the portable source of truth.
+cw_cert_covers_host() {
+  _cw_cert_covers_file=$1
+  _cw_cert_covers_host=$2
+  _cw_cert_covers_out=$(LC_ALL=C openssl x509 \
+    -in "$_cw_cert_covers_file" -noout \
+    -checkhost "$_cw_cert_covers_host" 2>&1) || return 1
+  printf '%s\n' "$_cw_cert_covers_out" |
+    LC_ALL=C grep -Eq ' does match certificate[[:space:]]*$'
+}
+
 cw_assert_domains() {
   _cw_assert_cert=$1
   shift
   for _cw_assert_domain in "$@"; do
-    openssl x509 -in "$_cw_assert_cert" -noout \
-      -checkhost "$_cw_assert_domain" > /dev/null 2>&1 || {
-        cw_fail "Certificate does not cover $_cw_assert_domain"
-        return 1
-      }
+    cw_cert_covers_host "$_cw_assert_cert" "$_cw_assert_domain" || {
+      cw_fail "Certificate does not cover $_cw_assert_domain"
+      return 1
+    }
   done
 }
 
 cw_assert_not_domain() {
   _cw_assert_not_cert=$1
   _cw_assert_not_domain=$2
-  if openssl x509 -in "$_cw_assert_not_cert" -noout \
-    -checkhost "$_cw_assert_not_domain" > /dev/null 2>&1; then
+  if cw_cert_covers_host "$_cw_assert_not_cert" \
+    "$_cw_assert_not_domain"; then
     cw_fail "Certificate unexpectedly covers $_cw_assert_not_domain"
     return 1
   fi

@@ -61,10 +61,10 @@ cw_cluster_wait_cert_without() {
       "$_cw_cluster_wait_without_sni" \
       "$_cw_cluster_wait_without_out" &&
       [ -s "$_cw_cluster_wait_without_out" ] &&
-      openssl x509 -in "$_cw_cluster_wait_without_out" -noout \
-        -checkhost "$_cw_cluster_wait_without_sni" > /dev/null 2>&1 &&
-      ! openssl x509 -in "$_cw_cluster_wait_without_out" -noout \
-        -checkhost "$_cw_cluster_wait_without_domain" > /dev/null 2>&1; then
+      cw_cert_covers_host \
+        "$_cw_cluster_wait_without_out" "$_cw_cluster_wait_without_sni" &&
+      ! cw_cert_covers_host \
+        "$_cw_cluster_wait_without_out" "$_cw_cluster_wait_without_domain"; then
       return 0
     fi
     _cw_cluster_wait_without_i=$((_cw_cluster_wait_without_i + 1))

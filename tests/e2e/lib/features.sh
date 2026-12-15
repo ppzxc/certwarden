@@ -82,8 +82,7 @@ cw_ensure_serving() {
   mkdir -p "$CW_E2E_TMP"
   if cw_fetch_cert alpha.certwarden.test "$_cw_ensure_cert" &&
     [ -s "$_cw_ensure_cert" ] &&
-    openssl x509 -in "$_cw_ensure_cert" -noout \
-      -checkhost alpha.certwarden.test > /dev/null 2>&1; then
+    cw_cert_covers_host "$_cw_ensure_cert" alpha.certwarden.test; then
     _cw_ensure_issued=$(cw_etcdctl get \
       /certwarden/issued/1 --print-value-only 2> /dev/null || true)
     [ -n "$_cw_ensure_issued" ] && return 0
