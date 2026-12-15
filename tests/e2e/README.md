@@ -149,10 +149,20 @@ per-ticket workflows.
 Local equivalents:
 
 ```sh
+make test-e2e-full              # lint, tests, single-Node, cluster nightly/manual, strict coverage
 make test-e2e-cluster-nightly   # full #18-#23 cluster matrix
 make test-e2e-cluster-restart   # #23 restart matrix only
 make test-e2e-coverage          # coverage.json + coverage.md
 ```
+
+`make test-e2e-full` runs lint, the contract/Bats suite, the single-Node E2E
+with its isolated port block, the cluster nightly E2E with
+`CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` and its isolated port block, then strict
+coverage. It honors `CW_E2E_EVIDENCE_ROOT`, writes the Bats and runner result
+files under that root, and passes the captured run directories and result files
+explicitly to the coverage CLI. When a layer fails, it continues through the
+remaining layers and writes the report before exiting non-zero. The target is
+not part of `make ci`.
 
 `tests/e2e/coverage.sh` consumes the PR registration, #19/#20/#23
 `*.tier.json`, the #14 `domain-expansion.tier.json`, #20 `metadata.json`,
@@ -160,7 +170,19 @@ make test-e2e-coverage          # coverage.json + coverage.md
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout. The script exits non-zero if a
-tier or scenario is `failed`; `unverified` alone does not fail the report.
+tier or scenario is `failed`; `unverified` alone does not fail the report
+unless `--require-executed` requires that scope.
+
+`--require-executed` accepts comma-separated `bats`, `single-node`,
+`cluster-pr`, `cluster-nightly`, and `cluster-manual`. A required scope fails
+when any entry in it is `unverified` or `failed`. Coverage still writes
+`coverage.json`, `coverage.md`, and the `.execution` scope results before it
+exits non-zero. Empty lists, unknown names, and blocked external tier names are
+usage errors. The nightly workflow requires
+`bats,single-node,cluster-pr,cluster-nightly` for scheduled and non-manual
+dispatch runs and adds `cluster-manual` for a `tier=manual` dispatch.
+Scheduled runs leave the timing-sensitive manual scenario `unverified`.
+
 A present run must have a clean private-key scan record and a final cleanup
 manifest (`command` `all`, `nightly`, `restart-matrix`, or `down`) with
 `result: success` and `exit_code: 0`; missing records are failures, and
@@ -171,3 +193,9 @@ passes single-node and cluster job results with `--single-result`/
 `--cluster-result` plus its generator result with `--nightly-result`, so a
 missing artifact or failed job still gates that layer as `failed` instead of
 `unverified`.
+
+Real 3-host and Cloudflare/Let's Encrypt staging remain blocked or manual gates
+and cannot be required as execution scopes. ACME protocol lifecycle features
+outside DNS-01 issuance and renewal, including revocation, deactivation,
+account key rollover, external account binding, HTTP-01, TLS-ALPN-01, bad
+nonce handling, and rate limit handling, are out of scope for this harness.

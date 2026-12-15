@@ -297,6 +297,20 @@ cat .e2e-evidence/coverage/coverage.md
 jq . .e2e-evidence/coverage/coverage.json
 ```
 
+For the complete local in-scope matrix, run:
+
+```sh
+make test-e2e-full
+cat .e2e-evidence/coverage/coverage.md
+jq . .e2e-evidence/coverage/coverage.json
+```
+
+`make test-e2e-full` runs lint, contract/Bats tests, single-Node E2E, cluster
+nightly E2E with manual scenarios included, and strict coverage requiring all
+five execution scopes. Each E2E layer uses its isolated port block and
+preserves evidence. A failed layer does not stop later layers; the target
+writes the coverage report and exits non-zero. It is not part of `make ci`.
+
 The report separates Bats, single Node, single-host cluster simulation, real
 three-host, and Cloudflare/Let's Encrypt staging. Unexecuted entries are
 `unverified`, never `passed`. PR and nightly/manual tiers are listed with
@@ -308,6 +322,22 @@ private-key scan record and a final cleanup manifest (`all`, `nightly`,
 from a failed or incomplete run are effective `failed`. The nightly workflow
 passes single/cluster job results and `--nightly-result` so failed jobs or
 missing evidence artifacts gate their layers as `failed`.
+
+Pass `--require-executed` to require comma-separated `bats`, `single-node`,
+`cluster-pr`, `cluster-nightly`, and `cluster-manual`. A required scope fails
+when any of its entries is `unverified` or `failed`. Coverage writes both
+report files and `.execution` scope results before the non-zero exit. Without
+the option, `unverified` entries do not fail the report. Blocked external
+tiers are rejected as required scopes. The nightly workflow requires
+`bats,single-node,cluster-pr,cluster-nightly` on scheduled and non-manual
+dispatch runs and adds `cluster-manual` for a `tier=manual` dispatch.
+Scheduled runs leave the timing-sensitive manual scenario `unverified`.
+
+Real three-host and Cloudflare/Let's Encrypt staging remain blocked or manual
+gates. ACME protocol lifecycle features outside DNS-01 issuance and renewal,
+including revocation, deactivation, account key rollover, external account
+binding, HTTP-01, TLS-ALPN-01, bad nonce handling, and rate limit handling,
+are out of scope and must not be reported as verified.
 
 ### Maintenance outcomes
 
@@ -322,5 +352,10 @@ Report exactly one outcome:
   access for Let's Encrypt staging. Record the attempted path and missing
   prerequisite; do not mark it verified.
 
-Report product regressions separately from documentation changes. Never
-create a client-specific copy of this skill.
+The in-scope verification matrix is Bats, single-Node, and the single-host
+cluster simulation across PR, nightly, and manual tiers. Real three-host and
+Cloudflare/Let's Encrypt staging stay blocked or manual. ACME protocol
+lifecycle features outside the implemented DNS-01 issuance and renewal path are
+out of scope and must not be marked verified. Report product regressions
+separately from documentation changes. Never create a client-specific copy of
+this skill.

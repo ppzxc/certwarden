@@ -29,6 +29,12 @@ Options:
   --nightly-result FILE  Generator result: "success"/"failure" or JSON .result.
   --bats-coverage FILE   Per-scenario Bats ownership map
                          (default: tests/e2e/bats-coverage.json).
+  --require-executed SCOPES
+                         Comma-separated required execution scopes:
+                         bats, single-node, cluster-pr, cluster-nightly,
+                         cluster-manual. Reports are always written before a
+                         strict non-zero exit. Blocked external tiers are
+                         rejected.
   --tier NAME            Workflow tier (default: nightly).
   --timeout-seconds N    Workflow timeout recorded in the report.
   --duration-seconds N   Workflow duration recorded in the report.
@@ -55,6 +61,8 @@ single_result_file=
 cluster_result_file=
 nightly_result_file=
 bats_coverage_file=$CW_E2E_ROOT/tests/e2e/bats-coverage.json
+required_executed=
+require_executed_set=false
 workflow_tier=nightly
 timeout_seconds=0
 duration_seconds=0
@@ -108,6 +116,16 @@ while [ "$#" -gt 0 ]; do
       bats_coverage_file=$2
       shift 2
       ;;
+    --require-executed)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      if [ "$require_executed_set" = true ]; then
+        required_executed=$required_executed,$2
+      else
+        required_executed=$2
+        require_executed_set=true
+      fi
+      shift 2
+      ;;
     --tier)
       [ "$#" -ge 2 ] || fail "$1 requires a value"
       workflow_tier=$2
@@ -150,11 +168,62 @@ esac
 case $duration_seconds in
   '' | *[!0-9]*) fail "--duration-seconds must be a non-negative integer" ;;
 esac
+
+if [ "$require_executed_set" = true ]; then
+  [ -n "$required_executed" ] ||
+    fail "--require-executed requires a non-empty scope list"
+  _cw_required_rest=$required_executed
+  _cw_required_normalized=
+  _cw_required_done=false
+  while [ "$_cw_required_done" = false ]; do
+    case $_cw_required_rest in
+      *,*)
+        _cw_required_scope=${_cw_required_rest%%,*}
+        _cw_required_rest=${_cw_required_rest#*,}
+        ;;
+      *)
+        _cw_required_scope=$_cw_required_rest
+        _cw_required_rest=
+        _cw_required_done=true
+        ;;
+    esac
+    [ -n "$_cw_required_scope" ] ||
+      fail "--require-executed contains an empty scope"
+    case $_cw_required_scope in
+      bats | single-node | cluster-pr | cluster-nightly | cluster-manual) ;;
+      real-3-host | real_3_host | real3host | cloudflare-le-staging | cloudflare_le_staging | cloudflare | lets-encrypt | let-s-encrypt | cloudflare-lets-encrypt-staging)
+        fail "--require-executed cannot require blocked external tier: $_cw_required_scope"
+        ;;
+      *)
+        fail "--require-executed unknown scope: $_cw_required_scope"
+        ;;
+    esac
+    case ",$_cw_required_normalized," in
+      *",$_cw_required_scope,"*) ;;
+      *)
+        if [ -n "$_cw_required_normalized" ]; then
+          _cw_required_normalized=$_cw_required_normalized,$_cw_required_scope
+        else
+          _cw_required_normalized=$_cw_required_scope
+        fi
+        ;;
+    esac
+  done
+  required_executed=$_cw_required_normalized
+fi
+
 [ -n "$output_dir" ] || output_dir=$evidence_root/coverage
 mkdir -p "$output_dir"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
+
+if [ -n "$required_executed" ]; then
+  printf '%s\n' "$required_executed" |
+    jq -R 'split(",")' > "$tmp/required-scopes.json"
+else
+  printf '[]\n' > "$tmp/required-scopes.json"
+fi
 
 [ -f "$bats_coverage_file" ] ||
   fail "missing Bats coverage map: $bats_coverage_file"
@@ -665,6 +734,7 @@ jq -n \
   --arg nightly_result_evidence "$nightly_result_evidence" \
   --slurpfile cluster "$tmp/cluster-scenarios.json" \
   --slurpfile single "$tmp/single-scenarios.json" \
+  --slurpfile required_scopes "$tmp/required-scopes.json" \
   '
     def gate($result; $ok):
       if $ok then $result else "failed" end;
@@ -694,7 +764,14 @@ jq -n \
     def rc_value($value):
       if $value == "" then null
       else ($value | tonumber? // $value) end;
-    ($cluster[0] // []) as $cluster_raw
+    def scope_status($required; $name; $ok):
+      if ($required | index($name)) == null then "not-required"
+      elif $ok then "passed"
+      else "failed" end;
+    def all_scope_passed($list):
+      ($list | length) > 0 and all($list[]; .result == "passed");
+    ($required_scopes[0] // []) as $required
+    | ($cluster[0] // []) as $cluster_raw
     | ($single[0] // []) as $single_raw
     | (($single_run | length) == 0) as $single_absent
     | (($cluster_run | length) == 0) as $cluster_absent
@@ -824,9 +901,40 @@ jq -n \
         nightly: (summarize([
           $all[] | select(.tier == "nightly" or .tier == "manual")
         ]) | .result = gate(.result; $all_run_ok)),
+        execution: {
+          required_executed: $required,
+          scopes: {
+            bats: scope_status($required; "bats";
+              ($bats_result == "passed")
+              and (($all | length) > 0)
+              and all($all[]; ((.bats // []) | length) > 0)),
+            "single-node": scope_status($required; "single-node";
+              all_scope_passed([
+                $all[] | select(.layer == "single-node")
+              ])),
+            "cluster-pr": scope_status($required; "cluster-pr";
+              all_scope_passed([
+                $all[]
+                | select(.layer == "single-host-cluster-simulation"
+                  and .tier == "pr")
+              ])),
+            "cluster-nightly": scope_status($required; "cluster-nightly";
+              all_scope_passed([
+                $all[]
+                | select(.layer == "single-host-cluster-simulation"
+                  and .tier == "nightly")
+              ])),
+            "cluster-manual": scope_status($required; "cluster-manual";
+              all_scope_passed([
+                $all[]
+                | select(.layer == "single-host-cluster-simulation"
+                  and .tier == "manual")
+              ]))
+          }
+        },
         scenarios: $all
       }
-  ' > "$output_dir/coverage.json"
+  ' > "$tmp/coverage.json"
 
 {
   printf '# E2E coverage report\n\n'
@@ -849,25 +957,38 @@ jq -n \
       "| Single-host cluster simulation | \(.single_host_cluster_simulation.result != "unverified") | \(.single_host_cluster_simulation.result) | \(.single_host_cluster_simulation.run // "-") |",
       "| Real 3-host | false | unverified | \(.real_3_host.reason) |",
       "| Cloudflare / Let'\''s Encrypt staging | false | unverified | \(.cloudflare_le_staging.reason) |"
-  ' "$output_dir/coverage.json"
+  ' "$tmp/coverage.json"
   jq -r '"Private-key scans: single Node **\(.security.single_node.private_key_scan)** (rc \(.security.single_node.private_key_scan_rc)), cluster **\(.security.single_host_cluster_simulation.private_key_scan)** (rc \(.security.single_host_cluster_simulation.private_key_scan_rc))."' \
-    "$output_dir/coverage.json"
+    "$tmp/coverage.json"
   jq -r '"Run completion: single **\(.runs.single_node.manifest_result)** (complete \(.runs.single_node.complete), job \(.workflow.single_node_result.result)), cluster **\(.runs.single_host_cluster_simulation.manifest_result)** (complete \(.runs.single_host_cluster_simulation.complete), job \(.workflow.cluster_result.result)); nightly generator **\(.workflow.nightly_result.result)**."' \
-    "$output_dir/coverage.json"
+    "$tmp/coverage.json"
   printf '\n'
+
+  printf '## Required execution scopes\n\n'
+  if [ -z "$required_executed" ]; then
+    printf 'No required scopes (report-only).\n\n'
+  else
+    printf '| Scope | Result |\n'
+    printf '| --- | --- |\n'
+    jq -r '.execution as $execution
+      | $execution.required_executed[] as $scope
+      | "| \($scope) | \($execution.scopes[$scope]) |"' \
+      "$tmp/coverage.json"
+    printf '\n'
+  fi
 
   printf '## PR tier scenarios\n\n'
   printf '| Scenario | Issue | Layer | Entry point | Result | Duration (s) | Timeout (s) | Evidence |\n'
   printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
   jq -r '.scenarios[] | select(.tier == "pr") |
-    "| \(.name) | \(.issue) | \(.layer) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$output_dir/coverage.json"
+    "| \(.name) | \(.issue) | \(.layer) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$tmp/coverage.json"
   printf '\n'
 
   printf '## Nightly / manual tier scenarios\n\n'
   printf '| Scenario | Issue | Tier | Entry point | Result | Duration (s) | Timeout (s) | Evidence |\n'
   printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
   jq -r '.scenarios[] | select(.tier == "nightly" or .tier == "manual") |
-    "| \(.name) | \(.issue) | \(.tier) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$output_dir/coverage.json"
+    "| \(.name) | \(.issue) | \(.tier) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$tmp/coverage.json"
   printf '\n'
 
   printf '## Coverage matrix\n\n'
@@ -884,13 +1005,12 @@ jq -n \
     + (if .layer == "single-node" then .result else "unverified" end)
     + " | "
     + (if .layer == "single-host-cluster-simulation" then .result else "unverified" end)
-    + " | unverified | unverified |"' "$output_dir/coverage.json"
+    + " | unverified | unverified |"' "$tmp/coverage.json"
   printf '\n'
-} > "$output_dir/coverage.md"
+} > "$tmp/coverage.md"
 
-printf 'coverage report: %s\n' "$output_dir/coverage.json"
-printf 'coverage summary: %s\n' "$output_dir/coverage.md"
-
+gate_rc=0
+gate_message=
 if jq -e '
   ([.tiers.bats.result, .tiers.single_node.result,
     .tiers.single_host_cluster_simulation.result,
@@ -909,7 +1029,23 @@ if jq -e '
     and .workflow.cluster_result.result != "success")
   or (.workflow.nightly_result.present
     and .workflow.nightly_result.result != "success")
-' "$output_dir/coverage.json" > /dev/null; then
-  printf 'coverage: one or more tiers failed\n' >&2
+' "$tmp/coverage.json" > /dev/null; then
+  gate_rc=1
+  gate_message='coverage: one or more tiers failed'
+fi
+if [ "$gate_rc" -eq 0 ] && [ -n "$required_executed" ] && jq -e '
+  [.execution.scopes[]] | any(. == "failed")
+' "$tmp/coverage.json" > /dev/null; then
+  gate_rc=1
+  gate_message='coverage: one or more required execution scopes failed'
+fi
+
+cat "$tmp/coverage.json" > "$output_dir/coverage.json"
+cat "$tmp/coverage.md" > "$output_dir/coverage.md"
+printf 'coverage report: %s\n' "$output_dir/coverage.json"
+printf 'coverage summary: %s\n' "$output_dir/coverage.md"
+
+if [ "$gate_rc" -ne 0 ]; then
+  printf '%s\n' "$gate_message" >&2
   exit 1
 fi

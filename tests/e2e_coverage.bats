@@ -57,6 +57,22 @@ write_scenario_result() {
     >"$_run/scenarios/$_name/result.json"
 }
 
+write_all_scenarios_passed() {
+  _include_manual=${1:-true}
+  for _name in $(jq -r '.layers["single-node"] | keys[]' "$BATS_COVERAGE"); do
+    write_feature "$SINGLE_RUN" "$_name" success
+  done
+  for _name in $(jq -r '.layers["single-host-cluster-simulation"] | keys[]' \
+    "$BATS_COVERAGE"); do
+    if [ "$_include_manual" = false ] &&
+      [ "$_name" = post-apisix-pre-lock-release ]; then
+      continue
+    fi
+    write_feature "$CLUSTER_RUN" "$_name" success
+  done
+  printf 'success\n' >"$BATS_TEST_TMPDIR/bats-result"
+}
+
 @test "coverage marks executed PR and nightly scenarios and leaves the rest unverified" {
   write_feature "$CLUSTER_RUN" contention success
   write_feature "$CLUSTER_RUN" etcd-one-member-down success
@@ -481,4 +497,233 @@ write_scenario_result() {
     | .result == "passed" and .evidence == "features/contention.json"
   ' "$OUT/coverage.json"
   [ "$status" -eq 0 ]
+}
+
+@test "coverage strict gate passes when all required scopes passed" {
+  write_all_scenarios_passed true
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .execution.required_executed
+      == ["bats", "single-node", "cluster-pr", "cluster-nightly",
+        "cluster-manual"]
+    and (.execution.scopes | to_entries | all(.value == "passed"))
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q '^## Required execution scopes$' "$OUT/coverage.md"
+  for scope in bats single-node cluster-pr cluster-nightly cluster-manual; do
+    grep -q "^| $scope | passed |$" "$OUT/coverage.md"
+  done
+}
+
+@test "coverage strict gate fails an unverified required scope after writing reports" {
+  write_feature "$SINGLE_RUN" issuance success
+  printf 'success\n' >"$BATS_TEST_TMPDIR/bats-result"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --require-executed bats,single-node
+  [ "$status" -ne 0 ]
+  [ -f "$OUT/coverage.json" ]
+  [ -f "$OUT/coverage.md" ]
+
+  run jq -e '
+    .execution.required_executed == ["bats", "single-node"]
+    and .execution.scopes.bats == "passed"
+    and .execution.scopes["single-node"] == "failed"
+    and .execution.scopes["cluster-pr"] == "not-required"
+    and .tiers.single_node.result == "unverified"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q '^| bats | passed |$' "$OUT/coverage.md"
+  grep -q '^| single-node | failed |$' "$OUT/coverage.md"
+}
+
+@test "coverage strict gate fails a failed entry after writing reports" {
+  write_all_scenarios_passed true
+  write_feature "$SINGLE_RUN" issuance failure
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --require-executed bats,single-node
+  [ "$status" -ne 0 ]
+  [ -f "$OUT/coverage.json" ]
+  [ -f "$OUT/coverage.md" ]
+
+  run jq -e '
+    .execution.scopes.bats == "passed"
+    and .execution.scopes["single-node"] == "failed"
+    and (.scenarios[] | select(.name == "issuance"
+      and .layer == "single-node") | .result == "failed")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q '^| single-node | failed |$' "$OUT/coverage.md"
+}
+
+@test "coverage without require-executed preserves unverified success behavior" {
+  write_feature "$SINGLE_RUN" issuance success
+  printf 'success\n' >"$BATS_TEST_TMPDIR/bats-result"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .execution.required_executed == []
+    and (.execution.scopes | to_entries | all(.value == "not-required"))
+    and .tiers.single_node.result == "unverified"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q 'No required scopes (report-only).' "$OUT/coverage.md"
+}
+
+@test "coverage rejects invalid empty unknown and blocked required scopes" {
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --output-dir "$OUT" \
+    --require-executed
+  [ "$status" -ne 0 ]
+
+  for scopes in "" ",," "bats," ",bats" "bats,,single-node" bogus \
+    real-3-host cloudflare-le-staging real_3_host cloudflare_le_staging; do
+    rm -f "$OUT/coverage.json" "$OUT/coverage.md"
+    run sh "$COVERAGE" \
+      --evidence-root "$BATS_TEST_TMPDIR/empty" \
+      --output-dir "$OUT" \
+      --require-executed "$scopes"
+    [ "$status" -ne 0 ]
+    [ ! -f "$OUT/coverage.json" ]
+    [ ! -f "$OUT/coverage.md" ]
+  done
+}
+
+@test "coverage bats scope fails when the Bats result is missing" {
+  run sh "$COVERAGE" \
+    --evidence-root "$BATS_TEST_TMPDIR/empty" \
+    --output-dir "$OUT" \
+    --require-executed bats
+  [ "$status" -ne 0 ]
+  [ -f "$OUT/coverage.json" ]
+  [ -f "$OUT/coverage.md" ]
+
+  run jq -e '
+    .tiers.bats.result == "unverified"
+    and .execution.required_executed == ["bats"]
+    and .execution.scopes.bats == "failed"
+    and .execution.scopes["single-node"] == "not-required"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q '^| bats | failed |$' "$OUT/coverage.md"
+}
+
+@test "coverage bats scope requires Bats ownership for every scenario" {
+  write_all_scenarios_passed true
+  jq -n '{schema: 1, layers: {
+    "single-node": {
+      issuance: ["tests/e2e_harness.bats"]
+    },
+    "single-host-cluster-simulation": {
+      contention: ["tests/e2e_cluster_scenarios.bats"]
+    }
+  }}' >"$BATS_TEST_TMPDIR/bats-map.json"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --bats-coverage "$BATS_TEST_TMPDIR/bats-map.json" \
+    --output-dir "$OUT" \
+    --require-executed bats
+  [ "$status" -ne 0 ]
+
+  run jq -e '
+    .tiers.bats.result == "passed"
+    and .execution.scopes.bats == "failed"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage scheduled nightly selection excludes unverified manual until required" {
+  write_all_scenarios_passed false
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --require-executed bats,single-node,cluster-pr,cluster-nightly
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .execution.scopes.bats == "passed"
+    and .execution.scopes["single-node"] == "passed"
+    and .execution.scopes["cluster-pr"] == "passed"
+    and .execution.scopes["cluster-nightly"] == "passed"
+    and .execution.scopes["cluster-manual"] == "not-required"
+    and (.scenarios[] | select(.name == "post-apisix-pre-lock-release")
+      | .result == "unverified")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+
+  grep -q '^| cluster-nightly | passed |$' "$OUT/coverage.md"
+  ! grep -q '^| cluster-manual |' "$OUT/coverage.md"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual
+  [ "$status" -ne 0 ]
+
+  run jq -e '
+    (.execution.scopes | to_entries | map(select(.key != "cluster-manual"))
+      | all(.value == "passed"))
+    and .execution.scopes["cluster-manual"] == "failed"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+  grep -q '^| cluster-manual | failed |$' "$OUT/coverage.md"
+
+  write_feature "$CLUSTER_RUN" post-apisix-pre-lock-release success
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT" \
+    --require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .execution.scopes["cluster-manual"] == "passed"
+    and (.execution.scopes | to_entries | all(.value == "passed"))
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+  grep -q '^| cluster-manual | passed |$' "$OUT/coverage.md"
 }
