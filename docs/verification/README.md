@@ -172,6 +172,8 @@ those external prerequisites.
   blocks are redacted or the containing file is removed.
 - `manifest.json` records the run, command result, Cycle results, doctor
   result, and hashes of the retained evidence.
+- `coverage.sh` exits non-zero when any tier or scenario is `failed`.
+  `unverified` entries alone do not fail the report.
 - A successful `down/result.json` proves cleanup ran. The continued presence
   of the evidence directory and manifest proves cleanup preserved evidence.
 

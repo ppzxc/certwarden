@@ -645,3 +645,13 @@ jq -n \
 
 printf 'coverage report: %s\n' "$output_dir/coverage.json"
 printf 'coverage summary: %s\n' "$output_dir/coverage.md"
+
+if jq -e '
+  ([.tiers.bats.result, .tiers.single_node.result,
+    .tiers.single_host_cluster_simulation.result,
+    .pr.result, .nightly.result] | any(. == "failed"))
+  or any(.scenarios[]; .result == "failed")
+' "$output_dir/coverage.json" > /dev/null; then
+  printf 'coverage: one or more tiers failed\n' >&2
+  exit 1
+fi

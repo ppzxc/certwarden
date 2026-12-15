@@ -221,7 +221,7 @@ write_scenario_result() {
     --single-run "$SINGLE_RUN" \
     --bats-result "$BATS_TEST_TMPDIR/bats-result" \
     --output-dir "$OUT"
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
 
   run jq -e '
     .security.single_host_cluster_simulation.private_key_scan_rc == 1
@@ -243,7 +243,7 @@ write_scenario_result() {
     --evidence-root "$EVIDENCE" \
     --cluster-run "$CLUSTER_RUN" \
     --output-dir "$OUT"
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
 
   run jq -e '
     (.scenarios[] | select(.name == "contention") | .result == "failed")

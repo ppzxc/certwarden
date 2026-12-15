@@ -140,4 +140,5 @@ make test-e2e-coverage          # coverage.json + coverage.md
 #21 `*.meta`, and the current run evidence. The report separates Bats, single Node, single-host cluster
 simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
-listed separately with duration and timeout.
+listed separately with duration and timeout. The script exits non-zero if a
+tier or scenario is `failed`; `unverified` alone does not fail the report.

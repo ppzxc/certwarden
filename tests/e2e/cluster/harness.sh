@@ -291,6 +291,12 @@ cw_cmd_scenario() {
       break
     fi
   done
+  _cw_scenario_scrub_rc=0
+  cw_scrub_evidence || _cw_scenario_scrub_rc=$?
+  if [ "$_cw_scenario_rc" -eq 0 ] && [ "$_cw_scenario_scrub_rc" -ne 0 ]; then
+    _cw_scenario_rc=$_cw_scenario_scrub_rc
+  fi
+  cw_security_gate "$_cw_scenario_rc" || _cw_scenario_rc=$?
   return "$_cw_scenario_rc"
 }
 

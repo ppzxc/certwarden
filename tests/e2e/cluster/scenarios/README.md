@@ -99,7 +99,8 @@ lengths and SHA-256 digests are stored. `cw_scrub_evidence` removes any file
 containing a private-key block before the manifest is written. If that
 happens, the scan reports `removed`, the run-level security rc stays non-zero,
 and the manifest and coverage report fail; a later clean scan does not clear
-the failure.
+the failure. Standalone `run.sh scenario` commands scrub evidence and apply
+the same security gate before returning.
 
 ## Tests
 

@@ -675,3 +675,27 @@ c" ]
     "$CW_E2E_RUN_DIR/scenarios/renewal/result.json"
   [ "$output" = true ]
 }
+
+@test "standalone scenario command fails when private-key evidence is found" {
+  cw_run_open() { return 0; }
+  CW_E2E_STARTED=1
+  export CW_E2E_STARTED
+  CW_E2E_CLUSTER_DIR=$BATS_TEST_TMPDIR/cluster
+  export CW_E2E_CLUSTER_DIR
+  mkdir -p "$CW_E2E_CLUSTER_DIR/scenarios" \
+    "$CW_E2E_RUN_DIR/scenarios/security-probe"
+  printf '#!/bin/sh\nexit 0\n' \
+    >"$CW_E2E_CLUSTER_DIR/scenarios/security-probe.sh"
+  chmod +x "$CW_E2E_CLUSTER_DIR/scenarios/security-probe.sh"
+
+  run cw_cmd_scenario security-probe
+  [ "$status" -eq 0 ]
+
+  printf '%s\n' '-----BEGIN PRIVATE KEY-----' \
+    >"$CW_E2E_RUN_DIR/scenarios/security-probe/leak.txt"
+  run cw_cmd_scenario security-probe
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/scenarios/security-probe/leak.txt" ]
+  grep -q 'private key scan: removed' \
+    "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
+}
