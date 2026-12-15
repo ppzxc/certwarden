@@ -124,6 +124,7 @@ test-e2e-full: $(BATS)
 	record_failure $$single_rc; \
 	if [ -f "$$evidence_root/current" ]; then \
 		single_run=$$(cat "$$evidence_root/current"); \
+		if [ ! -d "$$single_run" ]; then single_run=; fi; \
 	fi; \
 	if [ "$$single_rc" -eq 0 ]; then single_result=success; else single_result=failure; fi; \
 	single_result_file=$$(mktemp "$$evidence_root/single-result.XXXXXX"); \
@@ -153,6 +154,7 @@ test-e2e-full: $(BATS)
 	record_failure $$cluster_rc; \
 	if [ -f "$$evidence_root/cluster-current" ]; then \
 		cluster_run=$$(cat "$$evidence_root/cluster-current"); \
+		if [ ! -d "$$cluster_run" ]; then cluster_run=; fi; \
 	fi; \
 	if [ "$$cluster_rc" -eq 0 ]; then cluster_result=success; else cluster_result=failure; fi; \
 	cluster_result_file=$$(mktemp "$$evidence_root/cluster-result.XXXXXX"); \
