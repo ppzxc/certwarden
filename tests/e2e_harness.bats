@@ -568,10 +568,10 @@ EOF
   run cw_run_cycle_keep keep-test
 
   [ "$status" -eq 0 ]
-  grep -Fx 'RENEW_THRESHOLD_DAYS=0' "$BATS_TEST_TMPDIR/keep-cycle.args"
-  grep -Fx 'ACME_ACCOUNT_EMAIL=' "$BATS_TEST_TMPDIR/keep-cycle.args"
-  grep -Fx 'ACME_SERVER=' "$BATS_TEST_TMPDIR/keep-cycle.args"
-  grep -Fx 'APISIX_ADMIN_KEY=e2e-viewer-key' \
+  grep -Fx 'CERTWARDEN_RENEW_THRESHOLD_DAYS=0' "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'CERTWARDEN_ACME_ACCOUNT_EMAIL=' "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'CERTWARDEN_ACME_SERVER=' "$BATS_TEST_TMPDIR/keep-cycle.args"
+  grep -Fx 'CERTWARDEN_APISIX_ADMIN_KEY=e2e-viewer-key' \
     "$BATS_TEST_TMPDIR/keep-cycle.args"
   grep -Fx 'keep-test' "$BATS_TEST_TMPDIR/keep-cycle.args"
 }

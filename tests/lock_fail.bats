@@ -4,9 +4,9 @@ setup() {
   unset ETCDCTL_ENDPOINTS
   unset ETCDCTL_DIAL_TIMEOUT
   unset ETCDCTL_COMMAND_TIMEOUT
-  unset ETCD_LOCK_KEY
-  unset ETCD_ENDPOINTS
-  unset LOCK_BACKEND
+  unset CERTWARDEN_ETCD_LOCK_KEY
+  unset CERTWARDEN_ETCD_ENDPOINTS
+  unset CERTWARDEN_LOCK_BACKEND
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
   # shellcheck disable=SC1091
@@ -15,8 +15,8 @@ setup() {
   . "$CERTWARDEN_ROOT/tests/deploy_admin.sh"
   cw_test_admin_start
   cw_test_admin_respond_serving_cert
-  DOMAINS=example.com
-  export DOMAINS
+  CERTWARDEN_DOMAINS=example.com
+  export CERTWARDEN_DOMAINS
 }
 
 teardown() {
@@ -56,24 +56,24 @@ _cw_stub_was_not_called() {
 @test "empty endpoints: run-cycle exits 2 and does not exec etcdctl" {
   _cw_stub_etcdctl
 
-  run env -u ETCD_ENDPOINTS PATH="$CW_STUB:$PATH" "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  run env -u CERTWARDEN_ETCD_ENDPOINTS PATH="$CW_STUB:$PATH" "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 2 ]
   _cw_stub_was_not_called
 
-  run env ETCD_ENDPOINTS= PATH="$CW_STUB:$PATH" "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  run env CERTWARDEN_ETCD_ENDPOINTS= PATH="$CW_STUB:$PATH" "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 2 ]
   _cw_stub_was_not_called
 }
 
 @test "missing redis backend: run-cycle exits 2" {
-  run env LOCK_BACKEND=redis "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  run env CERTWARDEN_LOCK_BACKEND=redis "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 2 ]
 }
 
 @test "apisix lock key: run-cycle exits 2 and does not exec etcdctl" {
   _cw_stub_etcdctl
   for key in /apisix /apisix/foo; do
-    run env ETCD_ENDPOINTS=http://127.0.0.1:2379 ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
+    run env CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:2379 CERTWARDEN_ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
       "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
     [ "$status" -eq 2 ]
     _cw_stub_was_not_called
@@ -83,7 +83,7 @@ _cw_stub_was_not_called() {
 @test "issued namespace lock key: run-cycle exits 2 and does not exec etcdctl" {
   _cw_stub_etcdctl
   for key in /certwarden/issued /certwarden/issued/1; do
-    run env ETCD_ENDPOINTS=http://127.0.0.1:2379 ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
+    run env CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:2379 CERTWARDEN_ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
       "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
     [ "$status" -eq 2 ]
     _cw_stub_was_not_called
@@ -93,7 +93,7 @@ _cw_stub_was_not_called() {
 @test "newline lock key: run-cycle exits 2 and does not exec etcdctl" {
   _cw_stub_etcdctl
   key=$(printf 'line1\nline2')
-  run env ETCD_ENDPOINTS=http://127.0.0.1:2379 ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
+  run env CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:2379 CERTWARDEN_ETCD_LOCK_KEY="$key" PATH="$CW_STUB:$PATH" \
     "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 2 ]
   _cw_stub_was_not_called
@@ -101,7 +101,7 @@ _cw_stub_was_not_called() {
 
 @test "apisix-other lock key: run-cycle exits 0 and leaves the key empty" {
   cw_test_etcd_start 23792 23892
-  export ETCD_LOCK_KEY=/apisix-other
+  export CERTWARDEN_ETCD_LOCK_KEY=/apisix-other
   run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 0 ]
 
@@ -117,7 +117,7 @@ _cw_stub_was_not_called() {
 @test "closed etcd port: run-cycle exits 2" {
   CW_ETCD_BIN=$(sh "$CERTWARDEN_ROOT/tests/etcd_fixture.sh")
   export PATH="$CW_ETCD_BIN:$PATH"
-  export ETCD_ENDPOINTS=http://127.0.0.1:1
+  export CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:1
   run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 2 ]
 }
@@ -155,7 +155,7 @@ PY
 
   CW_ETCD_BIN=$(sh "$CERTWARDEN_ROOT/tests/etcd_fixture.sh")
   export PATH="$CW_ETCD_BIN:$PATH"
-  export ETCD_ENDPOINTS="http://127.0.0.1:$port"
+  export CERTWARDEN_ETCD_ENDPOINTS="http://127.0.0.1:$port"
   start=$(date +%s%N)
   run timeout 15 "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   end=$(date +%s%N)
@@ -198,7 +198,7 @@ EOF
   chmod +x "$CW_STUB/etcdctl"
 
   start=$(date +%s%N)
-  run timeout 15 env -u ETCD_LOCK_KEY ETCD_ENDPOINTS=http://127.0.0.1:9 PATH="$CW_STUB:$PATH" \
+  run timeout 15 env -u CERTWARDEN_ETCD_LOCK_KEY CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:9 PATH="$CW_STUB:$PATH" \
     "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   end=$(date +%s%N)
   elapsed=$(((end - start) / 1000000))
@@ -224,7 +224,7 @@ exit 1
 EOF
   chmod +x "$CW_STUB/etcdctl"
 
-  run env -u ETCD_LOCK_KEY ETCD_ENDPOINTS=http://127.0.0.1:9 PATH="$CW_STUB:$PATH" \
+  run env -u CERTWARDEN_ETCD_LOCK_KEY CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:9 PATH="$CW_STUB:$PATH" \
     "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 2 ]
 }

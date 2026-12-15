@@ -32,10 +32,10 @@ cw_scenario_sigterm_active_cycle() {
   _cw_sc_term_url=http://$_cw_sc_term_gateway:$_cw_sc_term_proxy/apisix/admin/ssls/$_cw_sc_term_id
 
   cw_scenario_cycle_start "$_cw_sc_term_scenario" a s20-sigterm-a \
-    -e APISIX_ADMIN_URL="$_cw_sc_term_url" \
-    -e DOMAINS="$_cw_sc_term_domain" \
-    -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL="$_cw_sc_term_url" \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_term_domain" \
+    -e CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=60 \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   if ! cw_scenario_wait_lock_held_for "$_cw_sc_term_scenario" s20-sigterm-a 30; then
     cw_scenario_cycle_signal "$_cw_sc_term_scenario" s20-sigterm-a KILL ||
       true
@@ -54,9 +54,9 @@ cw_scenario_sigterm_active_cycle() {
   cw_scenario_proxy_stop "$_cw_sc_term_scenario" block-get
 
   cw_cluster_cycle b s20-sigterm-b \
-    -e APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_term_id \
-    -e DOMAINS="$_cw_sc_term_domain" \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_term_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_term_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   cw_scenario_assert_converged_id s20-sigterm \
     "$_cw_sc_term_domain" "$_cw_sc_term_id" "$_cw_sc_term_domain" || return 1
   cw_scenario20_snapshot_issued "$_cw_sc_term_scenario" \
@@ -79,10 +79,10 @@ cw_scenario_sigkill_lock_lease() {
   _cw_sc_kill_url=http://$_cw_sc_kill_gateway:$_cw_sc_kill_proxy/apisix/admin/ssls/$_cw_sc_kill_id
 
   cw_scenario_cycle_start "$_cw_sc_kill_scenario" a s20-sigkill-a \
-    -e APISIX_ADMIN_URL="$_cw_sc_kill_url" \
-    -e DOMAINS="$_cw_sc_kill_domain" \
-    -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL="$_cw_sc_kill_url" \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_kill_domain" \
+    -e CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=60 \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   if ! cw_scenario_wait_lock_held_for "$_cw_sc_kill_scenario" s20-sigkill-a 30; then
     cw_scenario_cycle_signal "$_cw_sc_kill_scenario" s20-sigkill-a KILL ||
       true
@@ -106,9 +106,9 @@ cw_scenario_sigkill_lock_lease() {
 
   _cw_sc_kill_blocked_rc=0
   cw_cluster_cycle b s20-sigkill-b \
-    -e APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_kill_id \
-    -e DOMAINS="$_cw_sc_kill_domain" \
-    -e RENEW_THRESHOLD_DAYS=0 || _cw_sc_kill_blocked_rc=$?
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_kill_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_kill_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || _cw_sc_kill_blocked_rc=$?
   [ "$_cw_sc_kill_blocked_rc" -eq 0 ] || {
     cw_fail "non-leader Cycle while lease survived exited $_cw_sc_kill_blocked_rc"
     return 1
@@ -125,9 +125,9 @@ cw_scenario_sigkill_lock_lease() {
   cw_assert_lock_clear || return 1
 
   cw_cluster_cycle b s20-sigkill-b-after \
-    -e APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_kill_id \
-    -e DOMAINS="$_cw_sc_kill_domain" \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_kill_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_kill_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   cw_scenario_assert_converged_id s20-sigkill \
     "$_cw_sc_kill_domain" "$_cw_sc_kill_id" "$_cw_sc_kill_domain" || return 1
   cw_scenario20_snapshot_issued "$_cw_sc_kill_scenario" \
@@ -151,10 +151,10 @@ cw_scenario_cross_node_deploy_recovery() {
   _cw_sc_cross_url=http://$_cw_sc_cross_gateway:$_cw_sc_cross_proxy/apisix/admin/ssls/$_cw_sc_cross_id
 
   cw_scenario_cycle_start "$_cw_sc_cross_scenario" a s20-cross-a \
-    -e APISIX_ADMIN_URL="$_cw_sc_cross_url" \
-    -e DOMAINS="$_cw_sc_cross_domain" \
-    -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL="$_cw_sc_cross_url" \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_cross_domain" \
+    -e CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=60 \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   if ! cw_scenario_wait_lock_held_for \
     "$_cw_sc_cross_scenario" s20-cross-a 30; then
     cw_scenario_cycle_signal "$_cw_sc_cross_scenario" s20-cross-a KILL ||
@@ -188,9 +188,9 @@ cw_scenario_cross_node_deploy_recovery() {
   cw_compose pause pebble challtestsrv > /dev/null 2>&1 || return 1
   _cw_sc_cross_recovery_rc=0
   cw_cluster_cycle b s20-cross-b \
-    -e APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_cross_id \
-    -e DOMAINS="$_cw_sc_cross_domain" \
-    -e RENEW_THRESHOLD_DAYS=0 || _cw_sc_cross_recovery_rc=$?
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_cross_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_cross_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || _cw_sc_cross_recovery_rc=$?
   cw_compose unpause pebble challtestsrv > /dev/null 2>&1 || true
   cw_wait_for Pebble cw_check_pebble || return 1
   cw_wait_for challtestsrv cw_check_challtestsrv || return 1
@@ -221,9 +221,9 @@ cw_scenario_pre_issued_failure() {
   cw_scenario_cleanup_id "$_cw_sc_pre_scenario" "$_cw_sc_pre_id" || return 1
 
   cw_cluster_cycle a s20-pre-base \
-    -e APISIX_ADMIN_URL=http://apisix1:9180/apisix/admin/ssls/$_cw_sc_pre_id \
-    -e DOMAINS="$_cw_sc_pre_domain" \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix1:9180/apisix/admin/ssls/$_cw_sc_pre_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_pre_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   cw_scenario_wait_issued "$_cw_sc_pre_id" 30 || return 1
   cw_scenario_assert_converged_id s20-pre-base \
     "$_cw_sc_pre_domain" "$_cw_sc_pre_id" "$_cw_sc_pre_domain" || return 1
@@ -236,9 +236,9 @@ cw_scenario_pre_issued_failure() {
   cw_compose pause pebble > /dev/null 2>&1 || return 1
   _cw_sc_pre_fail_rc=0
   cw_cluster_cycle c s20-pre-fail \
-    -e APISIX_ADMIN_URL=http://apisix3:9180/apisix/admin/ssls/$_cw_sc_pre_id \
-    -e DOMAINS="$_cw_sc_pre_domain" \
-    -e RENEW_THRESHOLD_DAYS=30 || _cw_sc_pre_fail_rc=$?
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix3:9180/apisix/admin/ssls/$_cw_sc_pre_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_pre_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || _cw_sc_pre_fail_rc=$?
   cw_compose unpause pebble > /dev/null 2>&1 || true
   cw_wait_for Pebble cw_check_pebble || return 1
   [ "$_cw_sc_pre_fail_rc" -ne 0 ] || {
@@ -279,10 +279,10 @@ cw_scenario_post_apisix_pre_lock_release() {
   _cw_sc_post_url=http://$_cw_sc_post_gateway:$_cw_sc_post_proxy/apisix/admin/ssls/$_cw_sc_post_id
 
   cw_scenario_cycle_start "$_cw_sc_post_scenario" a s20-post-a \
-    -e APISIX_ADMIN_URL="$_cw_sc_post_url" \
-    -e DOMAINS="$_cw_sc_post_domain" \
-    -e APISIX_ADMIN_TIMEOUT_SECONDS=60 \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL="$_cw_sc_post_url" \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_post_domain" \
+    -e CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=60 \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   if ! cw_scenario_wait_lock_held_for \
     "$_cw_sc_post_scenario" s20-post-a 30; then
     cw_scenario_cycle_signal "$_cw_sc_post_scenario" s20-post-a KILL ||
@@ -340,9 +340,9 @@ cw_scenario_post_apisix_pre_lock_release() {
   cw_assert_lock_clear || return 1
 
   cw_cluster_cycle b s20-post-b \
-    -e APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_post_id \
-    -e DOMAINS="$_cw_sc_post_domain" \
-    -e RENEW_THRESHOLD_DAYS=0 || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix2:9180/apisix/admin/ssls/$_cw_sc_post_id \
+    -e CERTWARDEN_DOMAINS="$_cw_sc_post_domain" \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   cw_scenario_assert_converged_id s20-post \
     "$_cw_sc_post_domain" "$_cw_sc_post_id" "$_cw_sc_post_domain" ||
     return 1

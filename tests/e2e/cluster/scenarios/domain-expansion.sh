@@ -106,8 +106,8 @@ cw_scenario_cluster_domain_expansion() {
   cw_scenario_cluster_domain_state_cleanup || return 1
 
   cw_cluster_cycle a domain-initial \
-    -e DOMAINS=alpha.certwarden.test \
-    -e APISIX_SNIS=alpha.certwarden.test || return 1
+    -e CERTWARDEN_DOMAINS=alpha.certwarden.test \
+    -e CERTWARDEN_APISIX_SNIS=alpha.certwarden.test || return 1
   _cw_domain_initial_log=$CW_E2E_RUN_DIR/cycles/domain-initial.log
   cw_assert_no_cloudflare "$_cw_domain_initial_log" || return 1
   cw_assert_acme_dns01_log "$_cw_domain_initial_log" || return 1
@@ -144,9 +144,9 @@ cw_scenario_cluster_domain_expansion() {
   [ -n "$_cw_domain_before_fp" ] || return 1
 
   cw_cluster_cycle b domain-expand \
-    -e DOMAINS=alpha.certwarden.test,beta.certwarden.test \
-    -e APISIX_SNIS=alpha.certwarden.test,beta.certwarden.test \
-    -e RENEW_THRESHOLD_DAYS=30 || return 1
+    -e CERTWARDEN_DOMAINS=alpha.certwarden.test,beta.certwarden.test \
+    -e CERTWARDEN_APISIX_SNIS=alpha.certwarden.test,beta.certwarden.test \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || return 1
   _cw_domain_expand_log=$CW_E2E_RUN_DIR/cycles/domain-expand.log
   cw_assert_no_cloudflare "$_cw_domain_expand_log" || return 1
   cw_assert_acme_dns01_log "$_cw_domain_expand_log" || return 1

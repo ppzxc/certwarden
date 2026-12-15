@@ -1,14 +1,14 @@
 #!/bin/sh
 _cw_etcd_key_from_env() {
-  if [ -n "${ETCD_LOCK_KEY:-}" ]; then
-    printf '%s' "$ETCD_LOCK_KEY"
+  if [ -n "${CERTWARDEN_ETCD_LOCK_KEY:-}" ]; then
+    printf '%s' "$CERTWARDEN_ETCD_LOCK_KEY"
   else
     printf '%s' /locks/certwarden
   fi
 }
 
 _cw_etcd_reject_key() {
-  case ${ETCD_LOCK_KEY:-} in
+  case ${CERTWARDEN_ETCD_LOCK_KEY:-} in
     *'
 '*)
       return 2
@@ -49,7 +49,7 @@ _cw_etcd_ctl() {
     -u ETCDCTL_KEY \
     -u ETCDCTL_AUTH_JWT_TOKEN \
     etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     --write-out=json \
@@ -100,7 +100,7 @@ _cw_etcd_note_succeeded() {
 }
 
 cw_lock_acquire() {
-  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+  if [ -z "${CERTWARDEN_ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
   _cw_etcd_reject_key || return $?
@@ -155,7 +155,7 @@ cw_lock_acquire() {
     -u ETCDCTL_KEY \
     -u ETCDCTL_AUTH_JWT_TOKEN \
     etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     lease keep-alive "$_cw_etcd_lease_hex" > /dev/null 2>&1 &
   _cw_etcd_keepalive_pid=$!
@@ -175,7 +175,7 @@ cw_lock_release() {
   if [ -z "${_cw_etcd_lease_hex:-}" ]; then
     return 0
   fi
-  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+  if [ -z "${CERTWARDEN_ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
   _cw_etcd_reject_key || return $?
@@ -227,7 +227,7 @@ cw_lock_release() {
 }
 
 cw_lock_hold() {
-  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+  if [ -z "${CERTWARDEN_ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
   _cw_etcd_reject_key || return $?

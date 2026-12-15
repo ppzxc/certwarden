@@ -48,7 +48,7 @@ cw_scenario_ca_dns_failure_case() {
   _cw_cdf_attempt="ca-dns-failure-$_cw_cdf_label-attempt"
   _cw_cdf_attempt_rc=0
   cw_cluster_cycle "$_cw_cdf_failure_node" "$_cw_cdf_attempt" \
-    -e RENEW_THRESHOLD_DAYS=30 || _cw_cdf_attempt_rc=$?
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || _cw_cdf_attempt_rc=$?
   [ "$_cw_cdf_attempt_rc" -ne 0 ] || {
     cw_fail "$_cw_cdf_dependency failure did not fail the forced renew Cycle"
     return 1
@@ -87,7 +87,7 @@ cw_scenario_ca_dns_failure_case() {
 
   _cw_cdf_recovery="ca-dns-failure-$_cw_cdf_label-recovery"
   cw_cluster_cycle "$_cw_cdf_recovery_node" "$_cw_cdf_recovery" \
-    -e RENEW_THRESHOLD_DAYS=30 || return 1
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || return 1
   cw_assert_no_cloudflare \
     "$CW_E2E_RUN_DIR/cycles/$_cw_cdf_recovery.log" || return 1
   cw_scenario_wait_changed_ports \

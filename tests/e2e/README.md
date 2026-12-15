@@ -21,7 +21,7 @@ tears the environment down.
 
 The persistence scenarios prove different restart semantics:
 
-- `keep` runs a real `run-cycle` with `RENEW_THRESHOLD_DAYS=0`, blank ACME
+- `keep` runs a real `run-cycle` with `CERTWARDEN_RENEW_THRESHOLD_DAYS=0`, blank ACME
   settings, and the read-only Admin key. It fails unless ACME is not invoked,
   no SSL write is attempted, the serving fingerprint, issued-copy
   `recorded_at`, APISIX SSL `update_time`, and released lock are unchanged.

@@ -39,8 +39,8 @@ cw_feature_cluster_contexts() {
     return 1
   }
 
-  cw_cluster_cycle b cycle-b-1 -e RENEW_THRESHOLD_DAYS=0 || return 1
-  cw_cluster_cycle c cycle-c-1 -e RENEW_THRESHOLD_DAYS=0 || return 1
+  cw_cluster_cycle b cycle-b-1 -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
+  cw_cluster_cycle c cycle-c-1 -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 || return 1
   cw_assert_no_cloudflare "$CW_E2E_RUN_DIR/cycles/cycle-b-1.log" || return 1
   cw_assert_no_cloudflare "$CW_E2E_RUN_DIR/cycles/cycle-c-1.log" || return 1
   cw_assert_lock_clear || return 1

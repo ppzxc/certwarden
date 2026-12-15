@@ -3,8 +3,8 @@
 bats_require_minimum_version 1.5.0
 
 setup() {
-  unset ETCD_LOCK_KEY
-  unset ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK ACME_DNS_SLEEP CA_BUNDLE
+  unset CERTWARDEN_ETCD_LOCK_KEY
+  unset CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK CERTWARDEN_ACME_DNS_SLEEP CERTWARDEN_ACME_CA_BUNDLE
   unset ACCOUNT_EMAIL
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
@@ -14,10 +14,10 @@ setup() {
   # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/tests/deploy_admin.sh"
   cw_test_admin_start
-  DOMAINS=example.com
-  RENEW_THRESHOLD_DAYS=30
-  APISIX_SNIS=
-  export DOMAINS RENEW_THRESHOLD_DAYS APISIX_SNIS
+  CERTWARDEN_DOMAINS=example.com
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=30
+  CERTWARDEN_APISIX_SNIS=
+  export CERTWARDEN_DOMAINS CERTWARDEN_RENEW_THRESHOLD_DAYS CERTWARDEN_APISIX_SNIS
 
   CW_CYCLE_TMP=$BATS_TEST_TMPDIR/cycle
   CW_ACME_SENTINEL=$CW_CYCLE_TMP/acme-called
@@ -99,7 +99,7 @@ done
 [ -n "$key" ] && [ -n "$fullchain" ] || exit 2
 printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key"
 printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain"
-etcdctl --endpoints="$ETCD_ENDPOINTS" \
+etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
   --dial-timeout=1s --command-timeout=4s \
   put /locks/certwarden other-cycle > /dev/null
 exit 0
@@ -120,8 +120,8 @@ EOF
 
 @test "run-cycle: issue fails before ACME when the account email is missing" {
   cw_test_admin_respond 404 '{"error":"missing"}'
-  ACME_SERVER=https://pebble:14000/dir
-  export ACME_SERVER
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  export CERTWARDEN_ACME_SERVER
 
   run bin/certwarden run-cycle
   [ "$status" -eq 2 ]
@@ -132,8 +132,8 @@ EOF
 
 @test "run-cycle: issue fails before ACME when the server is missing" {
   cw_test_admin_respond 404 '{"error":"missing"}'
-  ACME_ACCOUNT_EMAIL=certwarden@example.test
-  export ACME_ACCOUNT_EMAIL
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL
 
   run bin/certwarden run-cycle
   [ "$status" -eq 2 ]
@@ -146,10 +146,10 @@ EOF
   cw_test_fake_acme_success
   cw_test_admin_respond 404 '{"error":"missing"}'
   cw_test_admin_respond_put 200 '{"value":{}}'
-  ACME_ACCOUNT_EMAIL=certwarden@example.test
-  ACME_SERVER=https://pebble:14000/dir
-  ACME_DNS_HOOK=dns_challtestsrv
-  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK
 
   run bin/certwarden run-cycle
   [ "$status" -eq 0 ]
@@ -170,11 +170,11 @@ EOF
   cw_test_fake_acme_success
   cw_test_admin_respond_serving_cert
   cw_test_admin_respond_put 200 '{"value":{}}'
-  RENEW_THRESHOLD_DAYS=99999
-  ACME_ACCOUNT_EMAIL=certwarden@example.test
-  ACME_SERVER=https://pebble:14000/dir
-  ACME_DNS_HOOK=dns_challtestsrv
-  export RENEW_THRESHOLD_DAYS ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=99999
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK
 
   run bin/certwarden run-cycle
   [ "$status" -eq 0 ]
@@ -191,10 +191,10 @@ EOF
   cw_test_fake_acme_steal_lock
   cw_test_admin_respond 404 '{"error":"missing"}'
   cw_test_admin_respond_put 200 '{"value":{}}'
-  ACME_ACCOUNT_EMAIL=certwarden@example.test
-  ACME_SERVER=https://pebble:14000/dir
-  ACME_DNS_HOOK=dns_challtestsrv
-  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK
 
   run bin/certwarden run-cycle
   [ "$status" -eq 2 ]
@@ -208,10 +208,10 @@ EOF
   TMPDIR=$CW_CYCLE_TMP/tmp
   export TMPDIR
   cw_test_admin_respond 404 '{"error":"missing"}'
-  ACME_ACCOUNT_EMAIL=certwarden@example.test
-  ACME_SERVER=https://pebble:14000/dir
-  ACME_DNS_HOOK=dns_challtestsrv
-  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK
 
   run bin/certwarden run-cycle
   [ "$status" -eq 2 ]
@@ -232,10 +232,10 @@ exit 0
 EOF
   chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
   cw_test_admin_respond 404 '{"error":"missing"}'
-  ACME_ACCOUNT_EMAIL=certwarden@example.test
-  ACME_SERVER=https://pebble:14000/dir
-  ACME_DNS_HOOK=dns_challtestsrv
-  export ACME_ACCOUNT_EMAIL ACME_SERVER ACME_DNS_HOOK
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK
 
   setsid sh "$CERTWARDEN_ROOT/bin/certwarden" run-cycle \
     > "$CW_CYCLE_TMP/signal.log" 2>&1 &

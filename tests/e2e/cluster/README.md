@@ -71,7 +71,7 @@ Reusable scenario modules live in `scenarios/`:
 
 `contention` records the leader and assigns the other two Nodes to `keep`
 and `renewal`, so the three roles are always distinct. `keep` runs a
-different Node with `RENEW_THRESHOLD_DAYS=0`, blank ACME settings, and the
+different Node with `CERTWARDEN_RENEW_THRESHOLD_DAYS=0`, blank ACME settings, and the
 read-only Admin key, so an accidental issuance or SSL write fails closed.
 It requires no ACME call, no SSL write, and no serving/issued fingerprint
 change. `all` runs `contention`, `keep`, `contexts`, `renewal`,

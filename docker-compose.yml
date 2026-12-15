@@ -77,23 +77,23 @@ services:
     command:
       - run-cycle
     environment:
-      LOCK_BACKEND: etcd
-      DEPLOY_TARGET: apisix
+      CERTWARDEN_LOCK_BACKEND: etcd
+      CERTWARDEN_DEPLOY_TARGET: apisix
       AUTO_UPGRADE: "0"
-      DOMAINS: "${DOMAINS:-}"
+      CERTWARDEN_DOMAINS: "${CERTWARDEN_DOMAINS:-}"
       CF_Token: "${CF_Token:-}"
-      ACME_ACCOUNT_EMAIL: "${ACME_ACCOUNT_EMAIL:-}"
-      ACME_SERVER: "${ACME_SERVER:-}"
-      ACME_DNS_HOOK: "${ACME_DNS_HOOK:-dns_cf}"
-      ACME_DNS_SLEEP: "${ACME_DNS_SLEEP:-}"
-      CA_BUNDLE: "${CA_BUNDLE:-}"
-      RENEW_THRESHOLD_DAYS: "${RENEW_THRESHOLD_DAYS:-30}"
-      ETCD_ENDPOINTS: "${ETCD_ENDPOINTS:-http://127.0.0.1:2379}"
-      ETCD_LOCK_KEY: "${ETCD_LOCK_KEY:-/locks/certwarden}"
-      APISIX_ADMIN_URL: "${APISIX_ADMIN_URL:-http://127.0.0.1:9180/apisix/admin/ssls/1}"
-      APISIX_ADMIN_KEY: "${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY in .env}"
-      APISIX_ADMIN_TIMEOUT_SECONDS: "${APISIX_ADMIN_TIMEOUT_SECONDS:-10}"
-      APISIX_SNIS: "${APISIX_SNIS:-}"
+      CERTWARDEN_ACME_ACCOUNT_EMAIL: "${CERTWARDEN_ACME_ACCOUNT_EMAIL:-}"
+      CERTWARDEN_ACME_SERVER: "${CERTWARDEN_ACME_SERVER:-}"
+      CERTWARDEN_ACME_DNS_HOOK: "${CERTWARDEN_ACME_DNS_HOOK:-dns_cf}"
+      CERTWARDEN_ACME_DNS_SLEEP: "${CERTWARDEN_ACME_DNS_SLEEP:-}"
+      CERTWARDEN_ACME_CA_BUNDLE: "${CERTWARDEN_ACME_CA_BUNDLE:-}"
+      CERTWARDEN_RENEW_THRESHOLD_DAYS: "${CERTWARDEN_RENEW_THRESHOLD_DAYS:-30}"
+      CERTWARDEN_ETCD_ENDPOINTS: "${CERTWARDEN_ETCD_ENDPOINTS:-http://127.0.0.1:2379}"
+      CERTWARDEN_ETCD_LOCK_KEY: "${CERTWARDEN_ETCD_LOCK_KEY:-/locks/certwarden}"
+      CERTWARDEN_APISIX_ADMIN_URL: "${CERTWARDEN_APISIX_ADMIN_URL:-http://127.0.0.1:9180/apisix/admin/ssls/1}"
+      CERTWARDEN_APISIX_ADMIN_KEY: "${CERTWARDEN_APISIX_ADMIN_KEY:?set CERTWARDEN_APISIX_ADMIN_KEY in .env}"
+      CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS: "${CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS:-10}"
+      CERTWARDEN_APISIX_SNIS: "${CERTWARDEN_APISIX_SNIS:-}"
     volumes:
       - acme-state:/var/lib/certwarden/acme
 
@@ -116,7 +116,7 @@ configs:
           admin_key_required: true
           admin_key:
             - name: admin
-              key: "${APISIX_ADMIN_KEY:?set APISIX_ADMIN_KEY in .env}"
+              key: "${CERTWARDEN_APISIX_ADMIN_KEY:?set CERTWARDEN_APISIX_ADMIN_KEY in .env}"
               role: admin
           allow_admin:
             - 127.0.0.0/24

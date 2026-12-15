@@ -3,7 +3,7 @@
 bats_require_minimum_version 1.5.0
 
 setup() {
-  unset ETCD_LOCK_KEY
+  unset CERTWARDEN_ETCD_LOCK_KEY
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
   # shellcheck disable=SC1091
@@ -16,10 +16,10 @@ setup() {
   . "$CERTWARDEN_ROOT/lib/common.sh"
   # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/plugins/deploy/apisix.sh"
-  DOMAINS=example.com
-  RENEW_THRESHOLD_DAYS=30
-  APISIX_SNIS=
-  export DOMAINS RENEW_THRESHOLD_DAYS APISIX_SNIS
+  CERTWARDEN_DOMAINS=example.com
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=30
+  CERTWARDEN_APISIX_SNIS=
+  export CERTWARDEN_DOMAINS CERTWARDEN_RENEW_THRESHOLD_DAYS CERTWARDEN_APISIX_SNIS
 }
 
 teardown() {
@@ -37,8 +37,8 @@ teardown() {
 @test "expiry: invalid Admin timeout is result 2 with no timestamp" {
   cw_test_admin_respond_serving_cert
   for timeout in 0 -1 abc 1.5 00; do
-    APISIX_ADMIN_TIMEOUT_SECONDS=$timeout
-    export APISIX_ADMIN_TIMEOUT_SECONDS
+    CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=$timeout
+    export CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS
     run cw_deploy_get_expiry_epoch
     [ "$status" -eq 2 ]
     [ -z "$output" ]
@@ -63,8 +63,8 @@ teardown() {
 
 @test "reconcile: empty threshold uses thirty days" {
   _cw_now_epoch() { printf '%s\n' 1922399999; }
-  RENEW_THRESHOLD_DAYS=
-  export RENEW_THRESHOLD_DAYS
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS
   cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
@@ -73,8 +73,8 @@ teardown() {
 
 @test "reconcile: invalid threshold is result 2 and calls no Admin endpoint" {
   for threshold in abc -1 1.5 ' 3' '3 '; do
-    RENEW_THRESHOLD_DAYS=$threshold
-    export RENEW_THRESHOLD_DAYS
+    CERTWARDEN_RENEW_THRESHOLD_DAYS=$threshold
+    export CERTWARDEN_RENEW_THRESHOLD_DAYS
     run cw_deploy_reconcile
     [ "$status" -eq 2 ]
     [ -z "$output" ]
@@ -83,8 +83,8 @@ teardown() {
 }
 
 @test "reconcile: zero threshold renews only at or after certificate expiry" {
-  RENEW_THRESHOLD_DAYS=0
-  export RENEW_THRESHOLD_DAYS
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=0
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS
 
   _cw_now_epoch() { printf '%s\n' 1924991999; }
   cw_test_admin_respond_serving_cert
@@ -140,15 +140,15 @@ teardown() {
 }
 
 @test "reconcile: missing Admin key is result 2" {
-  unset APISIX_ADMIN_KEY
+  unset CERTWARDEN_APISIX_ADMIN_KEY
   run cw_deploy_reconcile
   [ "$status" -eq 2 ]
   [ -z "$output" ]
 }
 
 @test "reconcile: Admin timeout is result 2 with no stdout" {
-  APISIX_ADMIN_TIMEOUT_SECONDS=1
-  export APISIX_ADMIN_TIMEOUT_SECONDS
+  CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=1
+  export CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS
   cw_test_admin_respond 200 "$(cw_test_serving_cert_json)" 2
   run cw_deploy_reconcile
   [ "$status" -eq 2 ]
@@ -244,7 +244,7 @@ teardown() {
 }
 
 @test "reconcile: a malformed issued copy is result 2 with no PUT" {
-  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+  etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /certwarden/issued/1 '{"key":"bad"}' > /dev/null
   cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
@@ -256,7 +256,7 @@ teardown() {
 }
 
 @test "reconcile: an empty issued value is corrupt, not absent" {
-  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+  etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /certwarden/issued/1 '' > /dev/null
   cw_test_admin_respond 404 '{"error":"missing"}'
   cw_test_admin_respond_put 200 '{"value":{}}'
@@ -277,7 +277,7 @@ teardown() {
   _cw_now_epoch() { printf '%s\n' 1760000123; }
   cw_test_admin_respond_put 200 '{"value":{}}'
   cw_test_admin_set_put_hook '
-    if [ -n "$(etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s get /certwarden/issued/1 --print-value-only 2>/dev/null)" ]; then
+    if [ -n "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s get /certwarden/issued/1 --print-value-only 2>/dev/null)" ]; then
       printf yes > "$CW_ADMIN_STATE/put_saw_issued"
     fi
   '
@@ -304,8 +304,8 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  ETCD_ENDPOINTS=http://127.0.0.1:1
-  export ETCD_ENDPOINTS
+  CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:1
+  export CERTWARDEN_ETCD_ENDPOINTS
 
   run cw_deploy_publish "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
@@ -337,9 +337,9 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  DOMAINS=example.com,www.example.com
-  APISIX_SNIS=' www.example.com , api.example.com , www.example.com '
-  export DOMAINS APISIX_SNIS
+  CERTWARDEN_DOMAINS=example.com,www.example.com
+  CERTWARDEN_APISIX_SNIS=' www.example.com , api.example.com , www.example.com '
+  export CERTWARDEN_DOMAINS CERTWARDEN_APISIX_SNIS
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_apply "$key_file" "$fullchain_file"
@@ -356,9 +356,9 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  DOMAINS='example.com, www.example.com,example.com'
-  APISIX_SNIS='   '
-  export DOMAINS APISIX_SNIS
+  CERTWARDEN_DOMAINS='example.com, www.example.com,example.com'
+  CERTWARDEN_APISIX_SNIS='   '
+  export CERTWARDEN_DOMAINS CERTWARDEN_APISIX_SNIS
   cw_test_admin_respond_put 200 '{"value":{}}'
 
   run cw_deploy_apply "$key_file" "$fullchain_file"
@@ -374,9 +374,9 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  DOMAINS=example.com
-  APISIX_SNIS=',,'
-  export DOMAINS APISIX_SNIS
+  CERTWARDEN_DOMAINS=example.com
+  CERTWARDEN_APISIX_SNIS=',,'
+  export CERTWARDEN_DOMAINS CERTWARDEN_APISIX_SNIS
 
   run cw_deploy_apply "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
@@ -389,9 +389,9 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  DOMAINS=
-  APISIX_SNIS=example.com
-  export DOMAINS APISIX_SNIS
+  CERTWARDEN_DOMAINS=
+  CERTWARDEN_APISIX_SNIS=example.com
+  export CERTWARDEN_DOMAINS CERTWARDEN_APISIX_SNIS
 
   run cw_deploy_apply "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
@@ -404,9 +404,9 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  DOMAINS='example.com,,api.example.com'
-  APISIX_SNIS=
-  export DOMAINS APISIX_SNIS
+  CERTWARDEN_DOMAINS='example.com,,api.example.com'
+  CERTWARDEN_APISIX_SNIS=
+  export CERTWARDEN_DOMAINS CERTWARDEN_APISIX_SNIS
 
   run cw_deploy_apply "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
@@ -441,14 +441,14 @@ teardown() {
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
   cw_test_admin_respond_put 200 '{"value":{}}'
 
-  unset APISIX_ADMIN_URL
+  unset CERTWARDEN_APISIX_ADMIN_URL
   run cw_deploy_apply "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
   [ -z "$output" ]
 
-  APISIX_ADMIN_URL="http://127.0.0.1:$(cat "$CW_ADMIN_STATE/port")/apisix/admin/ssls/1"
-  export APISIX_ADMIN_URL
-  unset APISIX_ADMIN_KEY
+  CERTWARDEN_APISIX_ADMIN_URL="http://127.0.0.1:$(cat "$CW_ADMIN_STATE/port")/apisix/admin/ssls/1"
+  export CERTWARDEN_APISIX_ADMIN_URL
+  unset CERTWARDEN_APISIX_ADMIN_KEY
   run cw_deploy_apply "$key_file" "$fullchain_file"
   [ "$status" -eq 2 ]
   [ -z "$output" ]
@@ -488,8 +488,8 @@ teardown() {
 
   for url in "$base/" "$base?query=1" "$base#fragment" \
     "${base%/1}/" "${base%/1}/bad/id"; do
-    APISIX_ADMIN_URL=$url
-    export APISIX_ADMIN_URL
+    CERTWARDEN_APISIX_ADMIN_URL=$url
+    export CERTWARDEN_APISIX_ADMIN_URL
     run cw_deploy_publish "$key_file" "$fullchain_file"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
@@ -512,8 +512,8 @@ teardown() {
 }
 
 @test "reconcile: invalid SNI configuration blocks the initial-issuance action" {
-  APISIX_SNIS=',,'
-  export APISIX_SNIS
+  CERTWARDEN_APISIX_SNIS=',,'
+  export CERTWARDEN_APISIX_SNIS
   cw_test_admin_respond 404 '{"error":"missing"}'
 
   run cw_deploy_reconcile
@@ -523,8 +523,8 @@ teardown() {
 }
 
 @test "reconcile: etcd read failure is result 2 with no PUT" {
-  ETCD_ENDPOINTS=http://127.0.0.1:1
-  export ETCD_ENDPOINTS
+  CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:1
+  export CERTWARDEN_ETCD_ENDPOINTS
   cw_test_admin_respond 404 '{"error":"missing"}'
   cw_test_admin_respond_put 200 '{"value":{}}'
 
@@ -540,8 +540,8 @@ teardown() {
 
   for url in "$base/" "$base?query=1" "$base#fragment" \
     "${base%/1}/" "${base%/1}/bad/id"; do
-    APISIX_ADMIN_URL=$url
-    export APISIX_ADMIN_URL
+    CERTWARDEN_APISIX_ADMIN_URL=$url
+    export CERTWARDEN_APISIX_ADMIN_URL
     run cw_deploy_get_expiry_epoch
     [ "$status" -eq 2 ]
     [ -z "$output" ]
@@ -558,8 +558,8 @@ teardown() {
 
   for url in "$base/" "$base?query=1" "$base#fragment" \
     "${base%/1}/" "${base%/1}/bad/id"; do
-    APISIX_ADMIN_URL=$url
-    export APISIX_ADMIN_URL
+    CERTWARDEN_APISIX_ADMIN_URL=$url
+    export CERTWARDEN_APISIX_ADMIN_URL
     run cw_deploy_apply "$key_file" "$fullchain_file"
     [ "$status" -eq 2 ]
     [ -z "$output" ]
@@ -575,8 +575,8 @@ teardown() {
 }
 
 @test "expiry: direct read times out with no timestamp" {
-  APISIX_ADMIN_TIMEOUT_SECONDS=1
-  export APISIX_ADMIN_TIMEOUT_SECONDS
+  CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=1
+  export CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS
   cw_test_admin_respond 200 "$(cw_test_serving_cert_json)" 2
   run cw_deploy_get_expiry_epoch
   [ "$status" -eq 2 ]
@@ -596,8 +596,8 @@ teardown() {
   cw_test_seed_issued 1 "$key" "$fullchain" 200
   cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
-  RENEW_THRESHOLD_DAYS=abc
-  export RENEW_THRESHOLD_DAYS
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=abc
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS
 
   run cw_deploy_reconcile
   [ "$status" -eq 2 ]
@@ -606,7 +606,7 @@ teardown() {
 }
 
 @test "reconcile: unset threshold defaults to thirty days" {
-  unset RENEW_THRESHOLD_DAYS
+  unset CERTWARDEN_RENEW_THRESHOLD_DAYS
   _cw_now_epoch() { printf '%s\n' 1922399999; }
   cw_test_admin_respond_serving_cert
 
@@ -627,7 +627,7 @@ teardown() {
 }
 
 @test "reconcile: syntactically invalid issued JSON is result 2" {
-  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+  etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /certwarden/issued/1 'not-json' > /dev/null
   cw_test_admin_respond 200 "$(cw_test_serving_cert_json | jq -c '.value.update_time = 100')"
   cw_test_admin_respond_put 200 '{"value":{}}'
@@ -656,23 +656,23 @@ teardown() {
 }
 
 @test "reconcile: decimal thresholds with leading zeros are not octal" {
-  RENEW_THRESHOLD_DAYS=010
-  export RENEW_THRESHOLD_DAYS
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=010
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS
   _cw_now_epoch() { printf '%s\n' 1924127999; }
   cw_test_admin_respond_serving_cert
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
 
-  RENEW_THRESHOLD_DAYS=008
-  export RENEW_THRESHOLD_DAYS
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=008
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS
   _cw_now_epoch() { printf '%s\n' 1924300799; }
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
   [ "$output" = "renew" ]
 
-  RENEW_THRESHOLD_DAYS=009
-  export RENEW_THRESHOLD_DAYS
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=009
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS
   _cw_now_epoch() { printf '%s\n' 1924214399; }
   run cw_deploy_reconcile
   [ "$status" -eq 0 ]
@@ -713,7 +713,7 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s' "$key" > "$key_file"
   printf '%s' "$fullchain" > "$fullchain_file"
-  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+  etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /locks/certwarden test-marker > /dev/null
   cw_test_admin_respond_put 200 '{"value":{}}'
 
@@ -735,7 +735,7 @@ teardown() {
   fullchain_file=$BATS_TEST_TMPDIR/fullchain.pem
   printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'key' '-----END PRIVATE KEY-----' > "$key_file"
   printf '%s\n' '-----BEGIN CERTIFICATE-----' 'cert' '-----END CERTIFICATE-----' > "$fullchain_file"
-  etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
+  etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s \
     put /locks/certwarden other-marker > /dev/null
   cw_test_admin_respond_put 200 '{"value":{}}'
 

@@ -77,19 +77,19 @@ assert_jq 'etcd data volumes must be distinct' '
 for node in a b c; do
   assert_jq "certwarden-$node must share the cluster endpoint set" \
     --arg node "$node" '
-      .services["certwarden-" + $node].environment.ETCD_ENDPOINTS
+      .services["certwarden-" + $node].environment.CERTWARDEN_ETCD_ENDPOINTS
         == "http://etcd1:2379,http://etcd2:2379,http://etcd3:2379"
     '
   assert_jq "certwarden-$node must share the lock and SSL resource" \
     --arg node "$node" '
-      .services["certwarden-" + $node].environment.ETCD_LOCK_KEY
+      .services["certwarden-" + $node].environment.CERTWARDEN_ETCD_LOCK_KEY
         == "/locks/certwarden"
-      and (.services["certwarden-" + $node].environment.APISIX_ADMIN_URL
+      and (.services["certwarden-" + $node].environment.CERTWARDEN_APISIX_ADMIN_URL
         | endswith("/apisix/admin/ssls/1"))
     '
   assert_jq "certwarden-$node must use its own APISIX Admin" \
     --arg node "$node" '
-      .services["certwarden-" + $node].environment.APISIX_ADMIN_URL
+      .services["certwarden-" + $node].environment.CERTWARDEN_APISIX_ADMIN_URL
         == ("http://apisix" +
           ({a: "1", b: "2", c: "3"}[$node]) +
           ":9180/apisix/admin/ssls/1")
