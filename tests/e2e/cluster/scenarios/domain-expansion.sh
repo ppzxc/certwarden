@@ -5,7 +5,9 @@
 
 cw_scenario_cluster_domain_state_empty() {
   _cw_domain_empty_issued=$(cw_etcdctl get --prefix \
-    /certwarden/issued --keys-only 2> /dev/null | sed '/^$/d') || return 1
+    /certwarden/issued --keys-only 2> /dev/null) || return 1
+  _cw_domain_empty_issued=$(printf '%s\n' "$_cw_domain_empty_issued" |
+    sed '/^$/d')
   [ -z "$_cw_domain_empty_issued" ] || return 1
   for _cw_domain_empty_port in \
     "$CW_E2E_APISIX1_ADMIN_PORT" \
@@ -44,8 +46,13 @@ cw_scenario_cluster_domain_state_cleanup() {
     done
   done
   _cw_domain_cleanup_has_issued=false
-  for _cw_domain_cleanup_key in $(cw_etcdctl get --prefix \
-    /certwarden/issued --keys-only 2> /dev/null | sed '/^$/d'); do
+  _cw_domain_cleanup_keys=$(cw_etcdctl get --prefix \
+    /certwarden/issued --keys-only 2> /dev/null) || {
+      cw_fail "could not read the issued namespace before cleanup"
+      return 1
+    }
+  for _cw_domain_cleanup_key in $(printf '%s\n' \
+    "$_cw_domain_cleanup_keys" | sed '/^$/d'); do
     case $_cw_domain_cleanup_key in
       /certwarden/issued/1) _cw_domain_cleanup_has_issued=true ;;
       *)
@@ -60,13 +67,23 @@ cw_scenario_cluster_domain_state_cleanup() {
       "$CW_E2E_APISIX2_ADMIN_PORT" \
       "$CW_E2E_APISIX3_ADMIN_PORT"
     do
-      cw_cluster_admin_delete_for \
+      _cw_domain_cleanup_code=$(cw_cluster_admin_delete_for \
         "$_cw_domain_cleanup_port" "$CW_E2E_ADMIN_KEY" \
-        /apisix/admin/ssls/1 > /dev/null
+        /apisix/admin/ssls/1)
+      case $_cw_domain_cleanup_code in
+        200 | 204 | 404) ;;
+        *)
+          cw_fail "failed to delete SSL resource 1 on Admin port $_cw_domain_cleanup_port (HTTP $_cw_domain_cleanup_code)"
+          return 1
+          ;;
+      esac
     done
   fi
   if [ "$_cw_domain_cleanup_has_issued" = true ]; then
-    cw_etcdctl del /certwarden/issued/1 > /dev/null 2>&1 || return 1
+    cw_etcdctl del /certwarden/issued/1 > /dev/null 2>&1 || {
+      cw_fail "failed to delete issued copy 1"
+      return 1
+    }
   fi
   cw_wait_for "domain state cleanup" cw_scenario_cluster_domain_state_empty
 }

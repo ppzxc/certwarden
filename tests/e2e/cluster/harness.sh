@@ -133,7 +133,8 @@ cw_cmd_restart_matrix() {
   fi
   _cw_restart_matrix_finished_epoch=$(date +%s)
   cw_security_gate "$_cw_restart_matrix_rc" || _cw_restart_matrix_rc=$?
-  if [ -n "${CW_E2E_RUN_DIR:-}" ] && [ -d "$CW_E2E_RUN_DIR" ]; then
+  if [ "${CW_E2E_ALL_OWNS:-0}" = 1 ] && cw_run_metadata_owned &&
+    [ -d "$CW_E2E_RUN_DIR" ]; then
     jq -n \
       --arg command restart-matrix \
       --arg started_at "$_cw_restart_matrix_started_at" \
@@ -205,7 +206,8 @@ cw_cmd_nightly() {
   fi
   _cw_nightly_finished_epoch=$(date +%s)
   cw_security_gate "$_cw_nightly_rc" || _cw_nightly_rc=$?
-  if [ -n "${CW_E2E_RUN_DIR:-}" ] && [ -d "$CW_E2E_RUN_DIR" ]; then
+  if [ "${CW_E2E_ALL_OWNS:-0}" = 1 ] && cw_run_metadata_owned &&
+    [ -d "$CW_E2E_RUN_DIR" ]; then
     jq -n \
       --arg command nightly \
       --arg started_at "$_cw_nightly_started_at" \
@@ -296,6 +298,7 @@ cw_cmd_scenario() {
   if [ "$_cw_scenario_rc" -eq 0 ] && [ "$_cw_scenario_scrub_rc" -ne 0 ]; then
     _cw_scenario_rc=$_cw_scenario_scrub_rc
   fi
+  cw_manifest_write "$_cw_scenario_rc" scenario || _cw_scenario_rc=$?
   cw_security_gate "$_cw_scenario_rc" || _cw_scenario_rc=$?
   return "$_cw_scenario_rc"
 }

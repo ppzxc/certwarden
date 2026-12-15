@@ -13,6 +13,23 @@ setup() {
   OUT=$BATS_TEST_TMPDIR/coverage
   mkdir -p "$CLUSTER_RUN/features" "$CLUSTER_RUN/scenarios" \
     "$SINGLE_RUN/features" "$OUT"
+  write_clean_run "$CLUSTER_RUN" cluster-test
+  write_clean_run "$SINGLE_RUN" single-test
+}
+
+write_clean_run() {
+  _run=$1
+  _run_id=$2
+  mkdir -p "$_run/security"
+  printf '0\n' >"$_run/security/private-key-scan.rc"
+  printf 'private key scan: clean\n' \
+    >"$_run/security/private-key-scan.txt"
+  jq -n --arg run_id "$_run_id" \
+    '{run_id: $run_id, command: "all", result: "success",
+      exit_code: 0,
+      security: {private_key_scan_rc: 0,
+        private_key_scan: "private key scan: clean"}}' \
+    >"$_run/manifest.json"
 }
 
 write_feature() {
@@ -231,9 +248,78 @@ write_scenario_result() {
     and .tiers.single_node.result != "failed"
     and .pr.result == "failed"
     and .nightly.result == "failed"
+    and (.scenarios[] | select(.name == "contention")
+      | .result == "failed" and .asserted_result == "passed")
   ' "$OUT/coverage.json"
   [ "$status" -eq 0 ]
   grep -q 'Private-key scans:.*removed' "$OUT/coverage.md"
+}
+
+@test "coverage fails a present run with a missing private-key scan record" {
+  rm -f "$CLUSTER_RUN/security/private-key-scan.rc" \
+    "$CLUSTER_RUN/security/private-key-scan.txt"
+  write_feature "$CLUSTER_RUN" contention success
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+
+  run jq -e '
+    .security.single_host_cluster_simulation.private_key_scan_rc != 0
+    and .security.single_host_cluster_simulation.private_key_scan
+      == "missing"
+    and .tiers.single_host_cluster_simulation.result == "failed"
+    and (.scenarios[] | select(.name == "contention")
+      | .result == "failed" and .asserted_result == "passed")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage requires final run completion before marking scenarios passed" {
+  write_feature "$CLUSTER_RUN" contention success
+  jq -n '{result: "failure", exit_code: 1, security: {
+    private_key_scan_rc: 0, private_key_scan: "private key scan: clean"
+  }}' >"$CLUSTER_RUN/manifest.json"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+
+  run jq -e '
+    .runs.single_host_cluster_simulation.complete == false
+    and .runs.single_host_cluster_simulation.manifest_result == "failure"
+    and .tiers.single_host_cluster_simulation.result == "failed"
+    and (.scenarios[] | select(.name == "contention")
+      | .result == "failed" and .asserted_result == "passed")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "coverage consumes the nightly generator result and gates the report" {
+  write_feature "$CLUSTER_RUN" contention success
+  jq -n '{result: "failure", rc: 1}' \
+    >"$BATS_TEST_TMPDIR/nightly-result.json"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --nightly-result "$BATS_TEST_TMPDIR/nightly-result.json" \
+    --output-dir "$OUT"
+  [ "$status" -ne 0 ]
+
+  run jq -e '
+    .workflow.nightly_result.present == true
+    and .workflow.nightly_result.result == "failure"
+    and .workflow.nightly_result.rc == 1
+    and .tiers.single_host_cluster_simulation.result == "failed"
+    and (.scenarios[] | select(.name == "contention")
+      | .result == "failed" and .asserted_result == "passed")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
 }
 
 @test "coverage reports an executed failure as failed, never passed" {

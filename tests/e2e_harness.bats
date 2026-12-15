@@ -258,10 +258,13 @@ EOF
   }
 
   run cw_cmd_down
-  [ "$status" -eq 0 ]
+  [ "$status" -ne 0 ]
   [ -f "$CW_E2E_RUN_DIR/down/down.log" ]
   ! grep -q 'DOWN_SECRET_MATERIAL' "$CW_E2E_RUN_DIR/down/down.log"
   ! grep -q 'PRIVATE KEY' "$CW_E2E_RUN_DIR/down/down.log"
+  grep -q 'private key scan: removed' \
+    "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
+  [ "$(cat "$CW_E2E_RUN_DIR/security/private-key-scan.rc")" -eq 1 ]
 }
 
 @test "manifest records cycles, certificates, doctor, and files" {
@@ -455,6 +458,37 @@ EOF
 
   [ "$status" -ne 0 ]
   [ ! -e "$BATS_TEST_TMPDIR/up-start-called" ]
+  [ "$(cat "$CW_E2E_STATE_DIR/current")" = "$active_index" ]
+}
+
+@test "down of an explicit run does not overwrite another active run index" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/active-run
+  CW_E2E_RUN_ID=active-run
+  CW_E2E_PROJECT=certwarden-e2e-active-run
+  CW_E2E_RUN_GENERATION=active-generation
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+  mkdir -p "$CW_E2E_RUN_DIR/state"
+  cw_state_write
+  active_index=$(cat "$CW_E2E_STATE_DIR/current")
+
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/older-run
+  CW_E2E_RUN_ID=older-run
+  CW_E2E_PROJECT=certwarden-e2e-older-run
+  CW_E2E_RUN_GENERATION=older-generation
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=0
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+  mkdir -p "$CW_E2E_RUN_DIR/state"
+  cw_state_write
+  printf '%s\n' "$active_index" >"$CW_E2E_STATE_DIR/current"
+
+  run cw_cmd_down
+
+  [ "$status" -eq 0 ]
   [ "$(cat "$CW_E2E_STATE_DIR/current")" = "$active_index" ]
 }
 
@@ -684,6 +718,249 @@ JSON
     *"$forbidden"*) return 1 ;;
     esac
   done
+}
+
+@test "sanitizing a private key records a sticky failure before raw input removal" {
+  printf '%s\n' \
+    '-----BEGIN PRIVATE KEY-----' \
+    'SANITIZE_SECRET_MATERIAL' \
+    '-----END PRIVATE KEY-----' \
+    >"$BATS_TEST_TMPDIR/raw.log"
+
+  cw_sanitize_to logs/raw.log "$CW_E2E_RUN_DIR/logs/raw.log" \
+    <"$BATS_TEST_TMPDIR/raw.log"
+
+  ! grep -q 'SANITIZE_SECRET_MATERIAL' "$CW_E2E_RUN_DIR/logs/raw.log"
+  grep -q '^logs/raw.log$' \
+    "$CW_E2E_RUN_DIR/security/private-key-redactions.log"
+  run cw_scrub_evidence
+  [ "$status" -ne 0 ]
+  run cw_security_gate 0
+  [ "$status" -ne 0 ]
+  grep -q 'private key scan: removed' \
+    "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
+}
+
+@test "keep feature fails read-only when the serving baseline is unavailable" {
+  cw_fetch_cert() { return 1; }
+  cw_feature_issuance() {
+    : >"$BATS_TEST_TMPDIR/issuance-called"
+    return 0
+  }
+
+  run cw_feature_keep
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/issuance-called" ]
+}
+
+@test "keep feature fails read-only when the issued copy cannot be read" {
+  cw_fetch_cert() {
+    printf 'certificate\n' >"$2"
+    return 0
+  }
+  cw_cert_covers_host() { return 0; }
+  cw_etcdctl() { return 1; }
+  cw_feature_issuance() {
+    : >"$BATS_TEST_TMPDIR/issuance-called"
+    return 0
+  }
+
+  run cw_feature_keep
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/issuance-called" ]
+}
+
+@test "explicit up refuses to replace another active run" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/active-run
+  CW_E2E_RUN_ID=active-run
+  CW_E2E_PROJECT=certwarden-e2e-active-run
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_OWNED CW_E2E_STARTED
+  mkdir -p "$CW_E2E_RUN_DIR/state"
+  cw_state_write
+  cw_state_index_write
+  active_index=$(cat "$CW_E2E_STATE_DIR/current")
+
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/other-run
+  CW_E2E_RUN_ID=other-run
+  CW_E2E_PROJECT=certwarden-e2e-other-run
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  cw_up_start() {
+    : >"$BATS_TEST_TMPDIR/up-start-called"
+    return 0
+  }
+
+  run cw_cmd_up
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/up-start-called" ]
+  [ "$(cat "$CW_E2E_STATE_DIR/current")" = "$active_index" ]
+  [ ! -e "$BATS_TEST_TMPDIR/other-run" ]
+}
+
+@test "new attempt refuses a non-empty explicit run directory" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/reused-run
+  CW_E2E_RUN_ID=reused-run
+  CW_E2E_PROJECT=certwarden-e2e-reused-run
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  mkdir -p "$CW_E2E_RUN_DIR/features"
+  printf 'old\n' >"$CW_E2E_RUN_DIR/features/stale.json"
+  cw_up_start() {
+    : >"$BATS_TEST_TMPDIR/up-start-called"
+    return 0
+  }
+
+  run cw_cmd_up
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/up-start-called" ]
+  [ "$(cat "$CW_E2E_RUN_DIR/features/stale.json")" = old ]
+}
+
+@test "manifest writes refuse a run generation owned by another process" {
+  CW_E2E_RUN_GENERATION=old-generation
+  export CW_E2E_RUN_GENERATION
+  cw_state_write
+  CW_E2E_RUN_GENERATION=new-generation
+  export CW_E2E_RUN_GENERATION
+
+  run cw_manifest_write 0 all
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/manifest.json" ]
+  case $output in
+  *'another generation'*) ;;
+  *) return 1 ;;
+  esac
+}
+
+@test "down refuses a compose volume with another run generation" {
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  CW_E2E_RUN_GENERATION=old-generation
+  export CW_E2E_OWNED CW_E2E_STARTED CW_E2E_RUN_GENERATION
+  cw_state_write
+  cw_project_containers() { :; }
+  cw_project_volumes() { printf 'new-volume\n'; }
+  cw_project_volume_generations() { printf 'new-generation\n'; }
+  cw_compose() {
+    : >"$BATS_TEST_TMPDIR/down-called"
+    return 0
+  }
+
+  run cw_cmd_down
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/down-called" ]
+  grep -q 'volumes.*another run generation' \
+    "$CW_E2E_RUN_DIR/down/down.log"
+}
+
+@test "down refuses a compose project with another run generation" {
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  CW_E2E_RUN_GENERATION=old-generation
+  export CW_E2E_OWNED CW_E2E_STARTED CW_E2E_RUN_GENERATION
+  cw_state_write
+  cw_project_containers() { printf 'new-container\n'; }
+  cw_project_generations() { printf 'new-generation\n'; }
+  cw_compose() {
+    : >"$BATS_TEST_TMPDIR/down-called"
+    return 0
+  }
+
+  run cw_cmd_down
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/down-called" ]
+  grep -q 'another run generation' \
+    "$CW_E2E_RUN_DIR/down/down.log"
+  [ "$(cat "$CW_E2E_RUN_DIR/down/down.rc")" -ne 0 ]
+  grep -q "CW_E2E_STARTED='1'" "$CW_E2E_RUN_DIR/state/env"
+}
+
+@test "down fails instead of claiming success when state is missing but resources exist" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/missing-state
+  CW_E2E_RUN_ID=missing-state
+  CW_E2E_PROJECT=certwarden-e2e-missing-state
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  mkdir -p "$CW_E2E_RUN_DIR"
+  cw_project_containers() { printf 'orphan-container\n'; }
+  cw_project_volumes() { :; }
+
+  run cw_cmd_down
+
+  [ "$status" -ne 0 ]
+  case $output in
+  *'run state is missing'*) ;;
+  *) return 1 ;;
+  esac
+}
+
+@test "down checks compose state when the explicit evidence directory is missing" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/deleted-run
+  CW_E2E_RUN_ID=deleted-run
+  CW_E2E_PROJECT=certwarden-e2e-deleted-run
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  cw_project_containers() { printf 'orphan-container\n'; }
+  cw_project_volumes() { :; }
+
+  run cw_cmd_down
+
+  [ "$status" -ne 0 ]
+  case $output in
+  *'run state is missing'*) ;;
+  *) return 1 ;;
+  esac
+}
+
+@test "lock assertions distinguish a read failure from a clear lock" {
+  cw_etcdctl() { return 1; }
+  run cw_assert_lock_clear
+  [ "$status" -ne 0 ]
+
+  cw_etcdctl() { :; }
+  run cw_assert_lock_clear
+  [ "$status" -eq 0 ]
+}
+
+@test "single domain cleanup refuses to delete when etcd cannot be read" {
+  cw_admin_request() { printf '{"list":[]}\n'; }
+  cw_etcdctl() { return 1; }
+  cw_admin_delete_status() {
+    : >"$BATS_TEST_TMPDIR/delete-called"
+    printf '200\n'
+  }
+
+  run cw_domain_state_cleanup
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/delete-called" ]
+}
+
+@test "single domain cleanup checks delete failures instead of ignoring them" {
+  cw_admin_request() {
+    printf '{"list":[{"value":{"id":"1"}}]}\n'
+  }
+  cw_etcdctl() {
+    case " $* " in
+    *" --keys-only "*) : ;;
+    *) return 0 ;;
+    esac
+  }
+  cw_admin_delete_status() { printf '500\n'; }
+
+  run cw_domain_state_cleanup
+
+  [ "$status" -ne 0 ]
+  case $output in
+  *'HTTP 500'*) ;;
+  *) return 1 ;;
+  esac
 }
 
 @test "certificate hostname checks reject mismatches across OpenSSL versions" {

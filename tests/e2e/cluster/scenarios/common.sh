@@ -570,13 +570,14 @@ cw_scenario_restore_services() {
   _cw_scenario_restore_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_scenario_restore_rc=0
   # A previous failed scenario may have left a dependency paused.
-  cw_compose unpause etcd1 etcd2 etcd3 pebble challtestsrv \
-    apisix1 apisix2 apisix3 \
-    >> "$_cw_scenario_restore_dir/compose-faults.log" 2>&1 || true
-  cw_compose start etcd1 etcd2 etcd3 pebble challtestsrv \
-    apisix1 apisix2 apisix3 \
-    >> "$_cw_scenario_restore_dir/compose-faults.log" 2>&1 ||
-    _cw_scenario_restore_rc=$?
+  cw_run_logged append "scenarios/$_cw_scenario_restore_name/compose-faults.log" \
+    "$_cw_scenario_restore_dir/compose-faults.log" \
+    cw_compose unpause etcd1 etcd2 etcd3 pebble challtestsrv \
+    apisix1 apisix2 apisix3 || true
+  cw_run_logged append "scenarios/$_cw_scenario_restore_name/compose-faults.log" \
+    "$_cw_scenario_restore_dir/compose-faults.log" \
+    cw_compose start etcd1 etcd2 etcd3 pebble challtestsrv \
+    apisix1 apisix2 apisix3 || _cw_scenario_restore_rc=$?
   cw_scenario_fault "$_cw_scenario_restore_name" start all \
     "$_cw_scenario_restore_rc" "$_cw_scenario_restore_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

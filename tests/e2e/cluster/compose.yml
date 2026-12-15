@@ -1,8 +1,12 @@
 # Test-only three-Node topology on one Docker host.
 # This is a single-host simulation, not a real three-host deployment.
+x-e2e-labels: &e2e-labels
+  certwarden.e2e.generation: "${CW_E2E_RUN_GENERATION:-}"
+
 services:
   pebble:
     image: ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+    labels: *e2e-labels
     command:
       - -config
       - /test/config/pebble-config.json
@@ -15,13 +19,14 @@ services:
     volumes:
       - ../pebble-config.json:/test/config/pebble-config.json:ro
     ports:
-      - "${CW_E2E_PEBBLE_PORT:-34000}:14000"
-      - "${CW_E2E_PEBBLE_MGMT_PORT:-35000}:15000"
+      - "127.0.0.1:${CW_E2E_PEBBLE_PORT:-34000}:14000"
+      - "127.0.0.1:${CW_E2E_PEBBLE_MGMT_PORT:-35000}:15000"
     networks:
       - cluster-e2e
 
   challtestsrv:
     image: ghcr.io/letsencrypt/pebble-challtestsrv:2.10.3@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c
+    labels: *e2e-labels
     command:
       - -dnsserver
       - :8053
@@ -36,14 +41,15 @@ services:
       - -doh
       - ""
     ports:
-      - "${CW_E2E_CHALLTESTSRV_DNS_PORT:-38053}:8053/udp"
-      - "${CW_E2E_CHALLTESTSRV_DNS_PORT:-38053}:8053/tcp"
-      - "${CW_E2E_CHALLTESTSRV_HTTP_PORT:-38055}:8055"
+      - "127.0.0.1:${CW_E2E_CHALLTESTSRV_DNS_PORT:-38053}:8053/udp"
+      - "127.0.0.1:${CW_E2E_CHALLTESTSRV_DNS_PORT:-38053}:8053/tcp"
+      - "127.0.0.1:${CW_E2E_CHALLTESTSRV_HTTP_PORT:-38055}:8055"
     networks:
       - cluster-e2e
 
   etcd1:
     image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    labels: *e2e-labels
     command:
       - /usr/local/bin/etcd
       - --name=etcd1
@@ -58,12 +64,13 @@ services:
     volumes:
       - etcd1-data:/var/lib/etcd
     ports:
-      - "${CW_E2E_ETCD1_PORT:-32379}:2379"
+      - "127.0.0.1:${CW_E2E_ETCD1_PORT:-32379}:2379"
     networks:
       - cluster-e2e
 
   etcd2:
     image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    labels: *e2e-labels
     command:
       - /usr/local/bin/etcd
       - --name=etcd2
@@ -78,12 +85,13 @@ services:
     volumes:
       - etcd2-data:/var/lib/etcd
     ports:
-      - "${CW_E2E_ETCD2_PORT:-32380}:2379"
+      - "127.0.0.1:${CW_E2E_ETCD2_PORT:-32380}:2379"
     networks:
       - cluster-e2e
 
   etcd3:
     image: quay.io/coreos/etcd:v3.7.4@sha256:641c8cb2492aedf4c693b20029a56f325f9b18754bb7dc9f6eac22c99786228c
+    labels: *e2e-labels
     command:
       - /usr/local/bin/etcd
       - --name=etcd3
@@ -98,37 +106,40 @@ services:
     volumes:
       - etcd3-data:/var/lib/etcd
     ports:
-      - "${CW_E2E_ETCD3_PORT:-32381}:2379"
+      - "127.0.0.1:${CW_E2E_ETCD3_PORT:-32381}:2379"
     networks:
       - cluster-e2e
 
   apisix1:
     image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    labels: *e2e-labels
     volumes:
       - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
     ports:
-      - "${CW_E2E_APISIX1_ADMIN_PORT:-39180}:9180"
-      - "${CW_E2E_APISIX1_SSL_PORT:-39443}:9443"
+      - "127.0.0.1:${CW_E2E_APISIX1_ADMIN_PORT:-39180}:9180"
+      - "127.0.0.1:${CW_E2E_APISIX1_SSL_PORT:-39443}:9443"
     networks:
       - cluster-e2e
 
   apisix2:
     image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    labels: *e2e-labels
     volumes:
       - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
     ports:
-      - "${CW_E2E_APISIX2_ADMIN_PORT:-39181}:9180"
-      - "${CW_E2E_APISIX2_SSL_PORT:-39444}:9443"
+      - "127.0.0.1:${CW_E2E_APISIX2_ADMIN_PORT:-39181}:9180"
+      - "127.0.0.1:${CW_E2E_APISIX2_SSL_PORT:-39444}:9443"
     networks:
       - cluster-e2e
 
   apisix3:
     image: apache/apisix:3.21.0-debian@sha256:1741a8e1186e5c39ea10e6b4fb3e682534d1705efb8328195de5b41ad0657380
+    labels: *e2e-labels
     volumes:
       - ./apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
     ports:
-      - "${CW_E2E_APISIX3_ADMIN_PORT:-39182}:9180"
-      - "${CW_E2E_APISIX3_SSL_PORT:-39445}:9443"
+      - "127.0.0.1:${CW_E2E_APISIX3_ADMIN_PORT:-39182}:9180"
+      - "127.0.0.1:${CW_E2E_APISIX3_SSL_PORT:-39445}:9443"
     networks:
       - cluster-e2e
 
@@ -137,6 +148,7 @@ services:
       context: ../../..
       dockerfile: Dockerfile
     image: certwarden:e2e
+    labels: *e2e-labels
     entrypoint:
       - /usr/local/bin/certwarden
     environment:
@@ -166,6 +178,7 @@ services:
 
   certwarden-b:
     image: certwarden:e2e
+    labels: *e2e-labels
     entrypoint:
       - /usr/local/bin/certwarden
     environment:
@@ -195,6 +208,7 @@ services:
 
   certwarden-c:
     image: certwarden:e2e
+    labels: *e2e-labels
     entrypoint:
       - /usr/local/bin/certwarden
     environment:
@@ -228,8 +242,14 @@ networks:
 
 volumes:
   etcd1-data:
+    labels: *e2e-labels
   etcd2-data:
+    labels: *e2e-labels
   etcd3-data:
+    labels: *e2e-labels
   acme-state-a:
+    labels: *e2e-labels
   acme-state-b:
+    labels: *e2e-labels
   acme-state-c:
+    labels: *e2e-labels

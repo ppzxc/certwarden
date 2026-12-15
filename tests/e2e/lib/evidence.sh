@@ -3,9 +3,16 @@
 # Sourced by harness.sh; definitions only.
 
 cw_sanitize_stream() {
-  awk '
+  _cw_sanitize_marker=
+  if [ -n "${CW_E2E_RUN_DIR:-}" ]; then
+    mkdir -p "$CW_E2E_RUN_DIR/security"
+    _cw_sanitize_marker=$CW_E2E_RUN_DIR/security/private-key-redactions.log
+  fi
+  awk -v marker="$_cw_sanitize_marker" \
+    -v source="${CW_E2E_SANITIZE_LABEL:-stream}" '
     /-----BEGIN [A-Z ]*PRIVATE KEY-----/ {
       in_key = 1
+      found = 1
       print "[redacted private key]"
       next
     }
@@ -16,7 +23,67 @@ cw_sanitize_stream() {
       next
     }
     { print }
+    END {
+      if (found && marker != "") {
+        print source >> marker
+        close(marker)
+      }
+    }
   '
+}
+
+# Sanitize stdin into an evidence file, recording any redaction before the
+# caller can delete its raw temporary input.
+cw_sanitize_to() {
+  _cw_sanitize_to_label=$1
+  _cw_sanitize_to_dest=$2
+  mkdir -p "$(dirname "$_cw_sanitize_to_dest")"
+  _cw_sanitize_to_prev=${CW_E2E_SANITIZE_LABEL+x}
+  _cw_sanitize_to_old=${CW_E2E_SANITIZE_LABEL-}
+  CW_E2E_SANITIZE_LABEL=$_cw_sanitize_to_label
+  export CW_E2E_SANITIZE_LABEL
+  _cw_sanitize_to_rc=0
+  cw_sanitize_stream > "$_cw_sanitize_to_dest" || _cw_sanitize_to_rc=$?
+  if [ "$_cw_sanitize_to_prev" = x ]; then
+    CW_E2E_SANITIZE_LABEL=$_cw_sanitize_to_old
+    export CW_E2E_SANITIZE_LABEL
+  else
+    unset CW_E2E_SANITIZE_LABEL
+  fi
+  return "$_cw_sanitize_to_rc"
+}
+
+# Run a command, capture its output outside the evidence tree, and append only
+# sanitized output to the final log path. Modes are `overwrite` and `append`.
+cw_run_logged() {
+  _cw_run_logged_mode=$1
+  _cw_run_logged_label=$2
+  _cw_run_logged_dest=$3
+  shift 3
+  mkdir -p "$(dirname "$_cw_run_logged_dest")"
+  _cw_run_logged_raw=$(mktemp \
+    "${TMPDIR:-/tmp}/certwarden-e2e-raw-log.XXXXXX") || return 1
+  _cw_run_logged_rc=0
+  "$@" > "$_cw_run_logged_raw" 2>&1 || _cw_run_logged_rc=$?
+  _cw_run_logged_san=$(mktemp \
+    "${TMPDIR:-/tmp}/certwarden-e2e-san-log.XXXXXX") || {
+      rm -f "$_cw_run_logged_raw"
+      return 1
+    }
+  if cw_sanitize_to "$_cw_run_logged_label" "$_cw_run_logged_san" \
+    < "$_cw_run_logged_raw"; then
+    if [ "$_cw_run_logged_mode" = append ]; then
+      cat "$_cw_run_logged_san" >> "$_cw_run_logged_dest"
+    else
+      mv "$_cw_run_logged_san" "$_cw_run_logged_dest"
+      _cw_run_logged_san=
+    fi
+  else
+    _cw_run_logged_rc=1
+  fi
+  [ -z "${_cw_run_logged_san:-}" ] || rm -f "$_cw_run_logged_san"
+  rm -f "$_cw_run_logged_raw"
+  return "$_cw_run_logged_rc"
 }
 
 cw_record_cert() {
@@ -127,14 +194,14 @@ cw_record_apisix() {
 }
 
 cw_collect_logs() {
-  mkdir -p "$CW_E2E_RUN_DIR/logs"
-  _cw_logs_tmp=$CW_E2E_TMP/compose-logs.txt
-  if cw_compose logs --no-color > "$_cw_logs_tmp" 2>&1; then
-    cw_sanitize_stream < "$_cw_logs_tmp" > "$CW_E2E_RUN_DIR/logs/compose.log"
-  else
-    cw_sanitize_stream < "$_cw_logs_tmp" > "$CW_E2E_RUN_DIR/logs/compose.log" || true
-  fi
+  mkdir -p "$CW_E2E_RUN_DIR/logs" "${CW_E2E_TMP:-${TMPDIR:-/tmp}}"
+  _cw_logs_tmp=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/compose-logs.txt
+  _cw_logs_rc=0
+  cw_compose logs --no-color > "$_cw_logs_tmp" 2>&1 || _cw_logs_rc=$?
+  cw_sanitize_to logs/compose.log \
+    "$CW_E2E_RUN_DIR/logs/compose.log" < "$_cw_logs_tmp" || true
   rm -f "$_cw_logs_tmp"
+  return "$_cw_logs_rc"
 }
 
 cw_scrub_evidence() {
@@ -142,6 +209,7 @@ cw_scrub_evidence() {
   mkdir -p "$CW_E2E_RUN_DIR/security"
   _cw_scrub_tmp=$CW_E2E_RUN_DIR/security/.private-key-scan.tmp
   _cw_scrub_rc_file=$CW_E2E_RUN_DIR/security/private-key-scan.rc
+  _cw_scrub_redactions=$CW_E2E_RUN_DIR/security/private-key-redactions.log
   _cw_scrub_previous_rc=0
   if [ -f "$_cw_scrub_rc_file" ]; then
     _cw_scrub_previous_rc=$(cat "$_cw_scrub_rc_file" 2> /dev/null || printf '1')
@@ -162,11 +230,18 @@ cw_scrub_evidence() {
           >> "$_cw_scrub_tmp"
       fi
     done
+  _cw_scrub_redaction_found=0
+  if [ -s "$_cw_scrub_redactions" ]; then
+    _cw_scrub_redaction_found=1
+  fi
   _cw_scrub_found=0
-  if [ -s "$_cw_scrub_tmp" ]; then
+  if [ -s "$_cw_scrub_tmp" ] || [ "$_cw_scrub_redaction_found" -eq 1 ]; then
     _cw_scrub_found=1
     {
       printf 'private key scan: removed\n'
+      if [ "$_cw_scrub_redaction_found" -eq 1 ]; then
+        sed 's/^/redacted /' "$_cw_scrub_redactions"
+      fi
       cat "$_cw_scrub_tmp"
     } > "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
   elif [ "$_cw_scrub_previous_rc" -eq 0 ]; then
@@ -235,6 +310,16 @@ cw_manifest_write() {
   _cw_manifest_rc=${1:-0}
   _cw_manifest_command=${2:-unknown}
   [ -n "${CW_E2E_RUN_DIR:-}" ] || return 0
+  if [ -f "$CW_E2E_RUN_DIR/state/env" ]; then
+    _cw_manifest_state_gen=$(sed -n \
+      "s/^CW_E2E_RUN_GENERATION='\\([^']*\\)'\$/\\1/p" \
+      "$CW_E2E_RUN_DIR/state/env" 2> /dev/null | tail -n 1)
+    if [ -n "$_cw_manifest_state_gen" ] &&
+      [ "${CW_E2E_RUN_GENERATION:-}" != "$_cw_manifest_state_gen" ]; then
+      cw_fail "refusing to write manifest for a run owned by another generation"
+      return 1
+    fi
+  fi
   mkdir -p "$CW_E2E_RUN_DIR"
   _cw_manifest_security_rc=0
   cw_scrub_evidence || _cw_manifest_security_rc=$?
@@ -362,6 +447,131 @@ cw_project_volumes() {
   docker volume ls \
     --filter "label=com.docker.compose.project=$CW_E2E_PROJECT" \
     --format '{{.Name}}' 2> /dev/null | sed '/^$/d' | sort
+}
+
+cw_project_generations() {
+  docker ps -a \
+    --filter "label=com.docker.compose.project=$CW_E2E_PROJECT" \
+    --format '{{.Label "certwarden.e2e.generation"}}' \
+    2> /dev/null | sed '/^$/d' | sort -u
+}
+
+cw_project_volume_generations() {
+  for _cw_volume_name in $(cw_project_volumes); do
+    docker volume inspect --format \
+      '{{index .Labels "certwarden.e2e.generation"}}' \
+      "$_cw_volume_name" 2> /dev/null || true
+  done | sed '/^$/d' | sort -u
+}
+
+cw_assert_project_generation() {
+  _cw_project_generation=${CW_E2E_RUN_GENERATION:-}
+  [ -n "$_cw_project_generation" ] || return 0
+  _cw_project_containers_now=$(cw_project_containers)
+  _cw_project_volumes_now=$(cw_project_volumes)
+  if [ -z "$_cw_project_containers_now" ] &&
+    [ -z "$_cw_project_volumes_now" ]; then
+    return 0
+  fi
+  if [ -n "$_cw_project_containers_now" ]; then
+    _cw_project_generations_now=$(cw_project_generations || true)
+    if [ "$_cw_project_generations_now" != "$_cw_project_generation" ]; then
+      cw_fail "refusing down: compose project $CW_E2E_PROJECT belongs to another run generation"
+      return 1
+    fi
+  fi
+  if [ -n "$_cw_project_volumes_now" ]; then
+    _cw_project_volume_generations_now=$(cw_project_volume_generations ||
+      true)
+    if [ "$_cw_project_volume_generations_now" != "$_cw_project_generation" ]; then
+      cw_fail "refusing down: compose volumes for $CW_E2E_PROJECT belong to another run generation"
+      return 1
+    fi
+  fi
+}
+
+cw_run_metadata_owned() {
+  [ -n "${CW_E2E_RUN_DIR:-}" ] &&
+    [ -f "$CW_E2E_RUN_DIR/state/env" ] || return 1
+  _cw_metadata_state_gen=$(cw_state_env_value \
+    "$CW_E2E_RUN_DIR/state/env" CW_E2E_RUN_GENERATION)
+  [ -n "$_cw_metadata_state_gen" ] &&
+    [ "${CW_E2E_RUN_GENERATION:-}" = "$_cw_metadata_state_gen" ]
+}
+
+cw_down_missing_state_check() {
+  _cw_missing_candidate=${1:-}
+  if [ -n "${CW_E2E_RUN_ID:-}" ]; then
+    _cw_missing_id=$CW_E2E_RUN_ID
+  elif [ -n "$_cw_missing_candidate" ]; then
+    _cw_missing_id=$(basename "$_cw_missing_candidate")
+  else
+    _cw_missing_id=
+  fi
+  if [ -n "${CW_E2E_PROJECT:-}" ]; then
+    _cw_missing_project=$CW_E2E_PROJECT
+  elif [ -n "$_cw_missing_id" ]; then
+    _cw_missing_project=certwarden-e2e-$_cw_missing_id
+  else
+    cw_fail "cannot determine a compose project without run state"
+    return 1
+  fi
+  _cw_missing_project=$(printf '%s' "$_cw_missing_project" |
+    tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g')
+  if [ -n "$_cw_missing_candidate" ]; then
+    CW_E2E_RUN_DIR=$_cw_missing_candidate
+  elif [ -n "$_cw_missing_id" ]; then
+    CW_E2E_RUN_DIR=$CW_E2E_EVIDENCE_ROOT/$_cw_missing_id
+  fi
+  CW_E2E_RUN_ID=$_cw_missing_id
+  CW_E2E_PROJECT=$_cw_missing_project
+  CW_E2E_RUN_GENERATION=
+  CW_E2E_OWNED=0
+  CW_E2E_STARTED=0
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+  _cw_missing_containers=$(cw_project_containers)
+  _cw_missing_volumes=$(cw_project_volumes)
+  if [ -n "$_cw_missing_containers" ] || [ -n "$_cw_missing_volumes" ]; then
+    cw_fail "run state is missing; refuse to claim down succeeded for existing project $CW_E2E_PROJECT"
+    return 1
+  fi
+  cw_state_index_clear
+  cw_log "run state is missing; no compose resources found for $CW_E2E_PROJECT"
+  return 0
+}
+
+cw_state_load_index_for_dir() {
+  _cw_index_dir=$1
+  [ -f "$CW_E2E_STATE_DIR/current" ] || return 1
+  _cw_index_evidence=$(sed -n 's/^evidence_dir=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  [ "$_cw_index_evidence" = "$_cw_index_dir" ] || return 1
+  _cw_index_run=$(sed -n 's/^run_id=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  _cw_index_project=$(sed -n 's/^project=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  [ -n "$_cw_index_run" ] && [ -n "$_cw_index_project" ] || return 1
+  CW_E2E_RUN_DIR=$_cw_index_dir
+  CW_E2E_RUN_ID=$_cw_index_run
+  CW_E2E_PROJECT=$_cw_index_project
+  CW_E2E_RUN_GENERATION=$(sed -n 's/^generation=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  CW_E2E_OWNED=$(sed -n 's/^owned=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  CW_E2E_STARTED=$(sed -n 's/^started=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  CW_E2E_OWNED=${CW_E2E_OWNED:-0}
+  CW_E2E_STARTED=${CW_E2E_STARTED:-0}
+  CW_E2E_CREATED_AT=
+  CW_E2E_TMP=
+  cw_e2e_defaults
+  if command -v cw_state_load_extra > /dev/null 2>&1; then
+    cw_state_load_extra
+  fi
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+  return 0
 }
 
 cw_state_snapshot() {

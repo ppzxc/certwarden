@@ -112,7 +112,11 @@ cw_cluster_assert_converged() {
 
 cw_cluster_assert_empty() {
   _cw_empty_issued=$(cw_etcdctl get --prefix \
-    /certwarden/issued --keys-only 2> /dev/null | sed '/^$/d') || return 1
+    /certwarden/issued --keys-only 2> /dev/null) || {
+      cw_fail "could not read the issued namespace"
+      return 1
+    }
+  _cw_empty_issued=$(printf '%s\n' "$_cw_empty_issued" | sed '/^$/d')
   [ -z "$_cw_empty_issued" ] || {
     cw_fail "issued namespace is not empty before contention"
     return 1

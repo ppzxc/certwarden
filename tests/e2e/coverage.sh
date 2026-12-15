@@ -24,6 +24,7 @@ Options:
   --single-run DIR       Explicit single-Node run directory.
   --cluster-run DIR      Explicit cluster run directory.
   --bats-result FILE     Bats result: "success"/"failure" or JSON .result.
+  --nightly-result FILE  Generator result: "success"/"failure" or JSON .result.
   --bats-coverage FILE   Per-scenario Bats ownership map
                          (default: tests/e2e/bats-coverage.json).
   --tier NAME            Workflow tier (default: nightly).
@@ -48,6 +49,7 @@ output_dir=
 single_run=
 cluster_run=
 bats_result_file=
+nightly_result_file=
 bats_coverage_file=$CW_E2E_ROOT/tests/e2e/bats-coverage.json
 workflow_tier=nightly
 timeout_seconds=0
@@ -80,6 +82,11 @@ while [ "$#" -gt 0 ]; do
     --bats-result)
       [ "$#" -ge 2 ] || fail "$1 requires a value"
       bats_result_file=$2
+      shift 2
+      ;;
+    --nightly-result)
+      [ "$#" -ge 2 ] || fail "$1 requires a value"
+      nightly_result_file=$2
       shift 2
       ;;
     --bats-coverage)
@@ -236,29 +243,82 @@ cw_coverage_scenario_result() {
 
 cw_coverage_security() {
   _cw_security_run=$1
-  _cw_security_rc=0
-  _cw_security_status=unknown
-  if [ -n "$_cw_security_run" ] &&
-    [ -f "$_cw_security_run/manifest.json" ]; then
-    _cw_security_rc=$(jq -r '.security.private_key_scan_rc // 0' \
-      "$_cw_security_run/manifest.json" 2> /dev/null || printf '0')
-    _cw_security_status=$(jq -r '.security.private_key_scan // "unknown"' \
-      "$_cw_security_run/manifest.json" 2> /dev/null || printf 'unknown')
+  if [ -z "$_cw_security_run" ]; then
+    printf '1\tmissing\n'
+    return 0
   fi
-  if [ "$_cw_security_status" = unknown ] &&
-    [ -n "$_cw_security_run" ] &&
-    [ -f "$_cw_security_run/security/private-key-scan.txt" ]; then
-    _cw_security_status=$(head -n 1 \
+  _cw_security_scan_rc=missing
+  if [ -f "$_cw_security_run/security/private-key-scan.rc" ]; then
+    _cw_security_scan_rc=$(cat \
+      "$_cw_security_run/security/private-key-scan.rc" 2> /dev/null ||
+      printf 'missing')
+  fi
+  _cw_security_txt_rc=1
+  _cw_security_txt_status=missing
+  if [ -f "$_cw_security_run/security/private-key-scan.txt" ]; then
+    _cw_security_txt_status=$(head -n 1 \
       "$_cw_security_run/security/private-key-scan.txt" 2> /dev/null ||
-      printf 'unknown')
-    case $_cw_security_status in
-      'private key scan: removed'*) _cw_security_rc=1 ;;
-    esac
+      printf 'missing')
+    [ "$_cw_security_txt_status" = "private key scan: clean" ] &&
+      _cw_security_txt_rc=0
   fi
-  case $_cw_security_rc in
-    '' | *[!0-9]*) _cw_security_rc=1 ;;
-  esac
+  _cw_security_manifest_rc=missing
+  _cw_security_manifest_status=missing
+  if [ -f "$_cw_security_run/manifest.json" ]; then
+    _cw_security_manifest_rc=$(jq -r \
+      'if .security.private_key_scan_rc == null then "missing"
+       else (.security.private_key_scan_rc | tostring) end' \
+      "$_cw_security_run/manifest.json" 2> /dev/null || printf 'invalid')
+    _cw_security_manifest_status=$(jq -r \
+      '.security.private_key_scan // "missing"' \
+      "$_cw_security_run/manifest.json" 2> /dev/null || printf 'invalid')
+  fi
+  _cw_security_rc=0
+  [ "$_cw_security_scan_rc" = 0 ] || _cw_security_rc=1
+  [ "$_cw_security_txt_rc" -eq 0 ] || _cw_security_rc=1
+  [ "$_cw_security_manifest_rc" = 0 ] || _cw_security_rc=1
+  [ "$_cw_security_manifest_status" = "private key scan: clean" ] ||
+    _cw_security_rc=1
+  if [ "$_cw_security_rc" -eq 0 ]; then
+    _cw_security_status="private key scan: clean"
+  elif [ "$_cw_security_txt_status" = "private key scan: removed" ] ||
+    [ "$_cw_security_manifest_status" = "private key scan: removed" ]; then
+    _cw_security_status="private key scan: removed"
+  elif [ "$_cw_security_scan_rc" = missing ] ||
+    [ "$_cw_security_txt_status" = missing ] ||
+    [ "$_cw_security_manifest_rc" = missing ] ||
+    [ "$_cw_security_manifest_status" = missing ]; then
+    _cw_security_status=missing
+  elif [ "$_cw_security_txt_rc" -eq 1 ]; then
+    _cw_security_status=$_cw_security_txt_status
+  else
+    _cw_security_status=invalid
+  fi
   printf '%s\t%s\n' "$_cw_security_rc" "$_cw_security_status"
+}
+
+cw_coverage_run_completion() {
+  _cw_completion_run=$1
+  if [ -z "$_cw_completion_run" ]; then
+    printf 'unverified\t\tfalse\n'
+    return 0
+  fi
+  _cw_completion_result=missing
+  _cw_completion_exit=
+  if [ -f "$_cw_completion_run/manifest.json" ]; then
+    _cw_completion_result=$(jq -r '.result // "unknown"' \
+      "$_cw_completion_run/manifest.json" 2> /dev/null || printf 'invalid')
+    _cw_completion_exit=$(jq -r \
+      'if .exit_code == null then "" else (.exit_code | tostring) end' \
+      "$_cw_completion_run/manifest.json" 2> /dev/null || true)
+  fi
+  _cw_completion_ok=false
+  if [ "$_cw_completion_result" = success ] &&
+    [ "$_cw_completion_exit" = 0 ]; then
+    _cw_completion_ok=true
+  fi
+  printf '%s\t%s\t%s\n' "$_cw_completion_result" \
+    "$_cw_completion_exit" "$_cw_completion_ok"
 }
 
 single_run=$(cw_coverage_resolve_run \
@@ -271,6 +331,42 @@ single_security_rc=$(printf '%s' "$single_security" | cut -f1)
 single_security_status=$(printf '%s' "$single_security" | cut -f2)
 cluster_security_rc=$(printf '%s' "$cluster_security" | cut -f1)
 cluster_security_status=$(printf '%s' "$cluster_security" | cut -f2)
+single_completion=$(cw_coverage_run_completion "$single_run")
+cluster_completion=$(cw_coverage_run_completion "$cluster_run")
+single_manifest_result=$(printf '%s' "$single_completion" | cut -f1)
+single_manifest_exit=$(printf '%s' "$single_completion" | cut -f2)
+single_complete=$(printf '%s' "$single_completion" | cut -f3)
+cluster_manifest_result=$(printf '%s' "$cluster_completion" | cut -f1)
+cluster_manifest_exit=$(printf '%s' "$cluster_completion" | cut -f2)
+cluster_complete=$(printf '%s' "$cluster_completion" | cut -f3)
+
+nightly_result_present=false
+nightly_result=not-run
+nightly_result_rc=
+nightly_result_evidence=
+if [ -n "$nightly_result_file" ]; then
+  [ -f "$nightly_result_file" ] ||
+    fail "missing nightly result file: $nightly_result_file"
+  nightly_result_present=true
+  nightly_result_evidence=$nightly_result_file
+  if jq -e . "$nightly_result_file" > /dev/null 2>&1; then
+    _cw_nightly_raw=$(jq -r '
+      if (.result // "") != "" then .result
+      elif (.rc // null) == 0 then "success"
+      elif (.rc // null) != null then "failure"
+      else "unknown" end
+    ' "$nightly_result_file" 2> /dev/null || printf 'unknown')
+    nightly_result_rc=$(jq -r '.rc // empty' "$nightly_result_file" \
+      2> /dev/null || true)
+  else
+    _cw_nightly_raw=$(tr -d '[:space:]' < "$nightly_result_file")
+  fi
+  case $_cw_nightly_raw in
+    success | passed) nightly_result=success ;;
+    failure | failed) nightly_result=failure ;;
+    *) nightly_result=unknown ;;
+  esac
+fi
 
 # Merge metadata sources. Later non-empty values win, so #20 metadata
 # timeouts survive alongside #20 per-scenario tier entrypoints.
@@ -490,11 +586,29 @@ jq -n \
   --arg single_security_status "$single_security_status" \
   --argjson cluster_security_rc "$cluster_security_rc" \
   --arg cluster_security_status "$cluster_security_status" \
+  --arg single_manifest_result "$single_manifest_result" \
+  --arg single_manifest_exit "$single_manifest_exit" \
+  --arg single_complete "$single_complete" \
+  --arg cluster_manifest_result "$cluster_manifest_result" \
+  --arg cluster_manifest_exit "$cluster_manifest_exit" \
+  --arg cluster_complete "$cluster_complete" \
+  --argjson nightly_present "$nightly_result_present" \
+  --arg nightly_result "$nightly_result" \
+  --arg nightly_result_rc "$nightly_result_rc" \
+  --arg nightly_result_evidence "$nightly_result_evidence" \
   --slurpfile cluster "$tmp/cluster-scenarios.json" \
   --slurpfile single "$tmp/single-scenarios.json" \
   '
     def gate($result; $ok):
       if $ok then $result else "failed" end;
+    def gate_scenarios($list; $ok):
+      $list | map(. as $item | . + {
+        asserted_result: .result,
+        result: (
+          if .result == "passed" and ($ok | not) then "failed"
+          else .result end
+        )
+      });
     def summarize($list):
       {
         registered: ($list | length),
@@ -510,12 +624,21 @@ jq -n \
           end
         )
       };
-    ($cluster[0] // []) as $cluster_scenarios
-    | ($single[0] // []) as $single_scenarios
+    ($cluster[0] // []) as $cluster_raw
+    | ($single[0] // []) as $single_raw
+    | (($single_run | length) == 0) as $single_absent
+    | (($cluster_run | length) == 0) as $cluster_absent
+    | ($single_absent or
+      ($single_security_rc == 0 and $single_complete == "true"))
+      as $single_run_ok
+    | ($cluster_absent or
+      ($cluster_security_rc == 0 and $cluster_complete == "true"
+        and (if $nightly_present then $nightly_result == "success" else true end)))
+      as $cluster_run_ok
+    | ($single_raw | gate_scenarios(.; $single_run_ok)) as $single_scenarios
+    | ($cluster_raw | gate_scenarios(.; $cluster_run_ok)) as $cluster_scenarios
     | ($cluster_scenarios + $single_scenarios) as $all
-    | ($single_security_rc == 0) as $single_security_ok
-    | ($cluster_security_rc == 0) as $cluster_security_ok
-    | ($single_security_ok and $cluster_security_ok) as $all_security_ok
+    | ($single_run_ok and $cluster_run_ok) as $all_run_ok
     | {
         schema: 1,
         generated_at: $generated_at,
@@ -524,16 +647,43 @@ jq -n \
           started_at: $started_at,
           finished_at: $finished_at,
           duration_seconds: $duration_seconds,
-          timeout_seconds: $timeout_seconds
+          timeout_seconds: $timeout_seconds,
+          nightly_result: {
+            present: $nightly_present,
+            result: $nightly_result,
+            rc: (
+              if $nightly_result_rc == "" then null
+              else ($nightly_result_rc | tonumber? // $nightly_result_rc)
+              end
+            ),
+            evidence: (
+              if $nightly_result_evidence == "" then null
+              else $nightly_result_evidence end
+            )
+          }
         },
         runs: {
           single_node: {
             path: $single_run,
-            present: (($single_run | length) > 0)
+            present: (($single_run | length) > 0),
+            manifest_result: $single_manifest_result,
+            manifest_exit_code: (
+              if $single_manifest_exit == "" then null
+              else ($single_manifest_exit | tonumber? // $single_manifest_exit)
+              end
+            ),
+            complete: ($single_complete == "true")
           },
           single_host_cluster_simulation: {
             path: $cluster_run,
-            present: (($cluster_run | length) > 0)
+            present: (($cluster_run | length) > 0),
+            manifest_result: $cluster_manifest_result,
+            manifest_exit_code: (
+              if $cluster_manifest_exit == "" then null
+              else ($cluster_manifest_exit | tonumber? // $cluster_manifest_exit)
+              end
+            ),
+            complete: ($cluster_complete == "true")
           }
         },
         security: {
@@ -557,12 +707,12 @@ jq -n \
             name: "Single Node",
             run: $single_run
           } + summarize($single_scenarios))
-          | .result = gate(.result; $single_security_ok)),
+          | .result = gate(.result; $single_run_ok)),
           single_host_cluster_simulation: (({
             name: "Single-host cluster simulation",
             run: $cluster_run
           } + summarize($cluster_scenarios))
-          | .result = gate(.result; $cluster_security_ok)),
+          | .result = gate(.result; $cluster_run_ok)),
           real_3_host: {
             name: "Real 3-host",
             executed: false,
@@ -577,10 +727,10 @@ jq -n \
           }
         },
         pr: (summarize([$all[] | select(.tier == "pr")])
-          | .result = gate(.result; $all_security_ok)),
+          | .result = gate(.result; $all_run_ok)),
         nightly: (summarize([
           $all[] | select(.tier == "nightly" or .tier == "manual")
-        ]) | .result = gate(.result; $all_security_ok)),
+        ]) | .result = gate(.result; $all_run_ok)),
         scenarios: $all
       }
   ' > "$output_dir/coverage.json"
@@ -608,6 +758,8 @@ jq -n \
       "| Cloudflare / Let'\''s Encrypt staging | false | unverified | \(.cloudflare_le_staging.reason) |"
   ' "$output_dir/coverage.json"
   jq -r '"Private-key scans: single Node **\(.security.single_node.private_key_scan)** (rc \(.security.single_node.private_key_scan_rc)), cluster **\(.security.single_host_cluster_simulation.private_key_scan)** (rc \(.security.single_host_cluster_simulation.private_key_scan_rc))."' \
+    "$output_dir/coverage.json"
+  jq -r '"Run completion: single **\(.runs.single_node.manifest_result)** (complete \(.runs.single_node.complete)), cluster **\(.runs.single_host_cluster_simulation.manifest_result)** (complete \(.runs.single_host_cluster_simulation.complete)); nightly generator **\(.workflow.nightly_result.result)**."' \
     "$output_dir/coverage.json"
   printf '\n'
 
@@ -651,6 +803,15 @@ if jq -e '
     .tiers.single_host_cluster_simulation.result,
     .pr.result, .nightly.result] | any(. == "failed"))
   or any(.scenarios[]; .result == "failed")
+  or (.runs.single_node.present and (.runs.single_node.complete | not))
+  or (.runs.single_host_cluster_simulation.present
+    and (.runs.single_host_cluster_simulation.complete | not))
+  or (.runs.single_node.present
+    and .security.single_node.private_key_scan_rc != 0)
+  or (.runs.single_host_cluster_simulation.present
+    and .security.single_host_cluster_simulation.private_key_scan_rc != 0)
+  or (.workflow.nightly_result.present
+    and .workflow.nightly_result.result != "success")
 ' "$output_dir/coverage.json" > /dev/null; then
   printf 'coverage: one or more tiers failed\n' >&2
   exit 1

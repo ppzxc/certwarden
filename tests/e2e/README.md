@@ -25,6 +25,9 @@ The persistence scenarios prove different restart semantics:
   settings, and the read-only Admin key. It fails unless ACME is not invoked,
   no SSL write is attempted, the serving fingerprint, issued-copy
   `recorded_at`, APISIX SSL `update_time`, and released lock are unchanged.
+  It first verifies the serving certificate and issued copy read-only; if the
+  baseline cannot be read it fails without starting a write-capable issuance
+  Cycle. Run `drive issuance` first.
 - `restart-process` runs `docker compose restart` for etcd then APISIX. The
   container IDs must stay the same while the serving Certificate, issued copy,
   and SSL resource survive; a keep Cycle must not reissue, and a following
@@ -47,10 +50,18 @@ preserve it.
 ## Isolation
 
 Each `up` creates a run ID, a Compose project named
-`certwarden-e2e-<run-id>`, and a per-run evidence directory. Host ports are
-parameterized with `CW_E2E_*_PORT` (defaults are the original ports). `up`
-refuses to adopt a Compose project it does not own, and `down` only removes
-the project recorded in the run state. A second `down` is a no-op.
+`certwarden-e2e-<run-id>`, a unique run generation, and a per-run evidence
+directory. Host ports are parameterized with `CW_E2E_*_PORT` (defaults are the
+original test ports); every published port binds `127.0.0.1` only. `up`
+refuses to adopt a Compose project it does not own, to replace another active
+run even with an explicit run ID/directory, or to start a new attempt in a
+non-empty existing evidence directory. Shared state transitions are serialized
+with a lock, and Compose services/volumes carry the run generation label.
+`down` only removes the project recorded in the run state, refuses a project
+whose generation differs, verifies no containers or volumes remain, and fails
+rather than claiming success when state is missing but compose resources still
+exist. A second `down` with a matching state is a no-op. Stale scenario and
+feature result files are removed when a new attempt starts.
 
 ## Evidence
 
@@ -70,11 +81,19 @@ Evidence lives in `.e2e-evidence/<run-id>` by default, outside `make clean`'s
   SHA-256 for every evidence file
 
 Private-key blocks are redacted from logs and any file containing one is
-removed before the manifest is written. APISIX Admin responses are reduced to
-metadata, so neither the APISIX key nor the issued-copy key is stored.
+removed before the manifest is written. Redaction itself is recorded before
+raw temporary input is deleted and is a sticky failure in the run, manifest,
+and coverage, even if the saved log is later clean. Raw logs are captured
+outside the evidence tree and only sanitized output is written into it. APISIX
+Admin responses are reduced to metadata, so neither the APISIX key nor the
+issued-copy key is stored.
 
-CI uploads `.e2e-evidence/` with `if: always()`, so failed runs keep the same
-evidence as successful runs.
+CI does not upload `.e2e-evidence/` directly. `publish-evidence.sh` selects one
+run directory, checks its clean final security record, stages a sanitized copy
+with a relative pointer, rescans every staged file including hidden files, and
+only then exposes `.e2e-publish/evidence/` for the `if: always()` artifact
+upload. Test-failure evidence is retained when its security scan is clean;
+security failures or missing scan records are not published.
 
 ## Three-Node cluster
 
@@ -142,3 +161,9 @@ simulation, real 3-host, and Cloudflare/Let's Encrypt staging. Unexecuted
 entries are `unverified`, never `passed`; PR and nightly/manual tiers are
 listed separately with duration and timeout. The script exits non-zero if a
 tier or scenario is `failed`; `unverified` alone does not fail the report.
+A present run must have a clean private-key scan record and a final manifest
+`result: success`/`exit_code: 0`; missing records are failures, and scenarios
+whose run failed security or final completion are effective `failed` while
+keeping their original `asserted_result`. The nightly workflow also passes
+its generator result with `--nightly-result` so a final workflow failure gates
+the cluster and nightly tiers.

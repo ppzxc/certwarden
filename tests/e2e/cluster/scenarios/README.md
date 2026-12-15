@@ -161,6 +161,11 @@ one-member check adds only its stop/Cycle/start work.
 
 ## Evidence
 
+Each scenario attempt clears its previous `result.json` and matching feature
+result before running, so an interrupted rerun cannot leave an old success.
+Standalone `scenario` commands rewrite the manifest and apply the same sticky
+private-key security gate as the full matrix.
+
 Scenario evidence is under the run directory's `scenarios/`:
 
 - `events.jsonl`: timestamped start/stop/restart/Cycle actions

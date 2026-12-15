@@ -698,4 +698,120 @@ c" ]
   [ ! -e "$CW_E2E_RUN_DIR/scenarios/security-probe/leak.txt" ]
   grep -q 'private key scan: removed' \
     "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
+  run jq -e '
+    .command == "scenario" and .result == "failure"
+    and .exit_code != 0
+    and .security.private_key_scan_rc == 1
+  ' "$CW_E2E_RUN_DIR/manifest.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "scenario begin invalidates stale result and feature evidence" {
+  # shellcheck disable=SC1091
+  . "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/lib.sh"
+  mkdir -p "$CW_E2E_RUN_DIR/scenarios/stale-test" \
+    "$CW_E2E_RUN_DIR/features"
+  printf '{"result":"success"}\n' \
+    >"$CW_E2E_RUN_DIR/scenarios/stale-test/result.json"
+  printf '{"name":"stale-test","result":"success"}\n' \
+    >"$CW_E2E_RUN_DIR/features/stale-test.json"
+
+  cw_scenario_begin stale-test pr 120 false
+
+  [ ! -e "$CW_E2E_RUN_DIR/scenarios/stale-test/result.json" ]
+  [ ! -e "$CW_E2E_RUN_DIR/features/stale-test.json" ]
+  [ -f "$CW_E2E_RUN_DIR/scenarios/stale-test/scenario.json" ]
+}
+
+@test "cluster etcd reads through a live member when etcd1 is stopped" {
+  cw_etcdctl_member() {
+    printf '%s\n' "$1" >>"$BATS_TEST_TMPDIR/etcd-members.log"
+    [ "$1" != etcd1 ] || return 1
+    [ "$1" = etcd2 ] && printf '{"ok":true}'
+  }
+  : >"$BATS_TEST_TMPDIR/etcd-members.log"
+
+  run cw_cluster_etcdctl get /test --print-value-only
+
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"ok":true}' ]
+  printf 'etcd1\netcd2\n' >"$BATS_TEST_TMPDIR/etcd-members.expected"
+  diff -u "$BATS_TEST_TMPDIR/etcd-members.expected" \
+    "$BATS_TEST_TMPDIR/etcd-members.log"
+
+  cw_etcdctl_member() { return 1; }
+  run cw_cluster_etcdctl get /test
+  [ "$status" -ne 0 ]
+}
+
+@test "cluster domain cleanup refuses delete when issued read fails" {
+  cw_cluster_admin_request_for() { printf '{"list":[]}\n'; }
+  cw_etcdctl() { return 1; }
+  cw_cluster_admin_delete_for() {
+    : >"$BATS_TEST_TMPDIR/cluster-delete-called"
+    printf '200\n'
+  }
+
+  run cw_scenario_cluster_domain_state_cleanup
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/cluster-delete-called" ]
+}
+
+@test "cluster domain cleanup fails on an Admin delete error status" {
+  cw_cluster_admin_request_for() {
+    printf '{"list":[{"value":{"id":"1"}}]}\n'
+  }
+  cw_etcdctl() { return 0; }
+  cw_cluster_admin_delete_for() { printf '500\n'; }
+
+  run cw_scenario_cluster_domain_state_cleanup
+
+  [ "$status" -ne 0 ]
+  case $output in
+  *'HTTP 500'*) ;;
+  *) return 1 ;;
+  esac
+}
+
+@test "nightly refusal does not write metadata into an existing active run" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/active-run
+  CW_E2E_RUN_ID=active-run
+  CW_E2E_PROJECT=certwarden-e2e-active-run
+  CW_E2E_RUN_GENERATION=active-generation
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+  mkdir -p "$CW_E2E_RUN_DIR/state"
+  cw_state_write
+  cw_state_index_write
+  active_index=$(cat "$CW_E2E_STATE_DIR/current")
+
+  run cw_cmd_nightly
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/nightly-run.json" ]
+  [ "$(cat "$CW_E2E_STATE_DIR/current")" = "$active_index" ]
+  grep -q "CW_E2E_STARTED='1'" "$CW_E2E_RUN_DIR/state/env"
+}
+
+@test "restart matrix refusal preserves an existing active run" {
+  CW_E2E_RUN_DIR=$BATS_TEST_TMPDIR/active-run
+  CW_E2E_RUN_ID=active-run
+  CW_E2E_PROJECT=certwarden-e2e-active-run
+  CW_E2E_RUN_GENERATION=active-generation
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+  mkdir -p "$CW_E2E_RUN_DIR/state"
+  cw_state_write
+  cw_state_index_write
+
+  run cw_cmd_restart_matrix
+
+  [ "$status" -ne 0 ]
+  [ ! -e "$CW_E2E_RUN_DIR/restart-matrix-run.json" ]
+  grep -q "CW_E2E_STARTED='1'" "$CW_E2E_RUN_DIR/state/env"
 }

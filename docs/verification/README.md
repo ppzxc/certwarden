@@ -166,16 +166,31 @@ those external prerequisites.
   listed in each feature document.
 - `security/private-key-scan.txt` must say `private key scan: clean`. A
   `private key scan: removed` result is a failure, not a warning: the
-  offending file is removed, a run-level security rc stays non-zero, the
+  offending file is removed, redaction of a raw log is recorded before the
+  temporary input is deleted, a run-level security rc stays non-zero, the
   manifest records `security.private_key_scan_rc`, and coverage marks the
-  affected tier failed. Admin responses are reduced to metadata; private-key
-  blocks are redacted or the containing file is removed.
+  affected tier and scenario rows failed. Missing scan records also fail
+  instead of defaulting to clean. Admin responses are reduced to metadata;
+  private-key blocks are redacted or the containing file is removed.
 - `manifest.json` records the run, command result, Cycle results, doctor
-  result, and hashes of the retained evidence.
+  result, and hashes of the retained evidence. Coverage requires a present
+  run's final manifest to report `result: success` and `exit_code: 0` as well
+  as a clean scan record; scenario rows keep `asserted_result` separate from
+  the effective gated `result`.
 - `coverage.sh` exits non-zero when any tier or scenario is `failed`.
-  `unverified` entries alone do not fail the report.
+  `unverified` entries alone do not fail the report. The nightly workflow
+  passes its generator result with `--nightly-result`, so a workflow failure
+  gates the cluster and nightly report.
 - A successful `down/result.json` proves cleanup ran. The continued presence
   of the evidence directory and manifest proves cleanup preserved evidence.
+  New attempts reject non-empty existing run directories; run state operations
+  are serialized, compose containers/volumes carry a generation label, and
+  `down` checks the same generation and verifies resources are gone.
+- CI/nightly uploads are produced by `tests/e2e/publish-evidence.sh`, which
+  selects one run directory, requires its clean final security record, stages
+  a sanitized copy, rescans every staged file including hidden files, and only
+  then exposes the artifact tree. Raw logs are captured outside the evidence
+  tree before sanitization.
 
 ## Nightly/manual coverage report
 
@@ -185,7 +200,9 @@ follow-up domain-expansion scenario on a schedule and on `workflow_dispatch`. Sc
 manual #20 scenario and leave it `unverified`; a manual dispatch with
 `tier=manual` includes it. The local `make test-e2e-cluster-nightly` wrapper
 includes it by default unless `CW_E2E_NIGHTLY_INCLUDE_MANUAL=0` is set. Every
-run uploads its evidence and a coverage report, including failed runs.
+run uploads sanitized selected evidence through the publisher script and a
+coverage report, including failed test runs whose security scan is clean;
+security failures are not published.
 
 `tests/e2e/coverage.sh` (or `make test-e2e-coverage`) writes `coverage.json`
 and `coverage.md`. It consumes the PR registration, #19/#20/#23

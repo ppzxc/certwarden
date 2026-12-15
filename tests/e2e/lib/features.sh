@@ -77,17 +77,21 @@ cw_feature_recovery() {
   cw_record_lock
 }
 
+# Read-only baseline check. These features must never start a write-capable
+# issuance Cycle when the serving certificate or issued copy cannot be read.
 cw_ensure_serving() {
   _cw_ensure_cert=$CW_E2E_TMP/ensure-serving.pem
   mkdir -p "$CW_E2E_TMP"
-  if cw_fetch_cert alpha.certwarden.test "$_cw_ensure_cert" &&
-    [ -s "$_cw_ensure_cert" ] &&
-    cw_cert_covers_host "$_cw_ensure_cert" alpha.certwarden.test; then
-    _cw_ensure_issued=$(cw_etcdctl get \
-      /certwarden/issued/1 --print-value-only 2> /dev/null || true)
-    [ -n "$_cw_ensure_issued" ] && return 0
+  if ! cw_fetch_cert alpha.certwarden.test "$_cw_ensure_cert" ||
+    [ ! -s "$_cw_ensure_cert" ] ||
+    ! cw_cert_covers_host "$_cw_ensure_cert" alpha.certwarden.test; then
+    cw_fail "no existing serving Certificate for alpha; run drive issuance first"
+    return 1
   fi
-  cw_feature_issuance
+  cw_assert_issued_copy 1 || {
+    cw_fail "issued copy baseline is unavailable; run drive issuance first"
+    return 1
+  }
 }
 
 cw_run_keep_check() {
@@ -207,15 +211,16 @@ cw_feature_restart_process() {
     .serving_sha256)
   _cw_process_before_volumes=$(cw_project_volumes)
   _cw_process_log=$CW_E2E_RUN_DIR/persistence/process-restart.log
-  : > "$_cw_process_log"
   _cw_process_rc=0
-  cw_compose restart etcd >> "$_cw_process_log" 2>&1 || _cw_process_rc=$?
+  cw_run_logged overwrite persistence/process-restart.log \
+    "$_cw_process_log" cw_compose restart etcd || _cw_process_rc=$?
   cat "$_cw_process_log"
   if [ "$_cw_process_rc" -eq 0 ]; then
     cw_wait_for etcd cw_check_etcd || _cw_process_rc=$?
   fi
   if [ "$_cw_process_rc" -eq 0 ]; then
-    cw_compose restart apisix >> "$_cw_process_log" 2>&1 ||
+    cw_run_logged append persistence/process-restart.log \
+      "$_cw_process_log" cw_compose restart apisix ||
       _cw_process_rc=$?
     cat "$_cw_process_log"
   fi
@@ -303,17 +308,18 @@ cw_feature_recreate_preserve() {
     "$_cw_recreate_before" .serving_sha256)
   _cw_recreate_before_volumes=$(cw_project_volumes)
   _cw_recreate_log=$CW_E2E_RUN_DIR/persistence/recreate-preserve.log
-  : > "$_cw_recreate_log"
   _cw_recreate_rc=0
-  cw_compose up -d --force-recreate etcd \
-    >> "$_cw_recreate_log" 2>&1 || _cw_recreate_rc=$?
+  cw_run_logged overwrite persistence/recreate-preserve.log \
+    "$_cw_recreate_log" cw_compose up -d --force-recreate etcd ||
+    _cw_recreate_rc=$?
   cat "$_cw_recreate_log"
   if [ "$_cw_recreate_rc" -eq 0 ]; then
     cw_wait_for etcd cw_check_etcd || _cw_recreate_rc=$?
   fi
   if [ "$_cw_recreate_rc" -eq 0 ]; then
-    cw_compose up -d --force-recreate apisix \
-      >> "$_cw_recreate_log" 2>&1 || _cw_recreate_rc=$?
+    cw_run_logged append persistence/recreate-preserve.log \
+      "$_cw_recreate_log" cw_compose up -d --force-recreate apisix ||
+      _cw_recreate_rc=$?
     cat "$_cw_recreate_log"
   fi
   if [ "$_cw_recreate_rc" -eq 0 ]; then
@@ -398,8 +404,9 @@ cw_feature_reinit_volumes() {
     "$_cw_reinit_before" .issued_recorded_at)
   _cw_reinit_down_log=$CW_E2E_RUN_DIR/persistence/reinit-down.log
   _cw_reinit_down_rc=0
-  cw_compose down -v --remove-orphans \
-    > "$_cw_reinit_down_log" 2>&1 || _cw_reinit_down_rc=$?
+  cw_run_logged overwrite persistence/reinit-down.log \
+    "$_cw_reinit_down_log" cw_compose down -v --remove-orphans ||
+    _cw_reinit_down_rc=$?
   cat "$_cw_reinit_down_log"
   if [ "$_cw_reinit_down_rc" -ne 0 ]; then
     return "$_cw_reinit_down_rc"
@@ -412,7 +419,8 @@ cw_feature_reinit_volumes() {
   fi
   _cw_reinit_up_log=$CW_E2E_RUN_DIR/persistence/reinit-up.log
   _cw_reinit_up_rc=0
-  cw_up_start > "$_cw_reinit_up_log" 2>&1 || _cw_reinit_up_rc=$?
+  cw_run_logged overwrite persistence/reinit-up.log \
+    "$_cw_reinit_up_log" cw_up_start || _cw_reinit_up_rc=$?
   cat "$_cw_reinit_up_log"
   if [ "$_cw_reinit_up_rc" -ne 0 ]; then
     return "$_cw_reinit_up_rc"
@@ -511,6 +519,7 @@ cw_drive_one() {
   _cw_drive_one_fn=$2
   _cw_drive_one_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_drive_one_started_epoch=$(date +%s)
+  rm -f "$CW_E2E_RUN_DIR/features/$_cw_drive_one_name.json"
   _cw_drive_one_rc=0
   "$_cw_drive_one_fn" || _cw_drive_one_rc=$?
   cw_record_feature "$_cw_drive_one_name" "$_cw_drive_one_rc" \
@@ -569,39 +578,60 @@ cw_domain_state_empty() {
     ((.list // []) | length) == 0
   ' > /dev/null || return 1
   _cw_domain_empty_keys=$(cw_etcdctl get --prefix /certwarden/issued \
-    --keys-only 2> /dev/null | sed '/^$/d') || return 1
+    --keys-only 2> /dev/null) || return 1
+  _cw_domain_empty_keys=$(printf '%s\n' "$_cw_domain_empty_keys" |
+    sed '/^$/d')
   [ -z "$_cw_domain_empty_keys" ] || return 1
   cw_assert_lock_clear
 }
 
 cw_domain_state_cleanup() {
+  _cw_domain_cleanup_has_ssl=false
   _cw_domain_cleanup_json=$(cw_admin_request \
     "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls) || return 1
   for _cw_domain_cleanup_id in $(printf '%s' "$_cw_domain_cleanup_json" |
     jq -r '.list[]? | (.value.id // .id // empty) | tostring'); do
     case $_cw_domain_cleanup_id in
-      1) ;;
+      1) _cw_domain_cleanup_has_ssl=true ;;
       *)
         cw_fail "refusing to delete unrelated SSL resource $_cw_domain_cleanup_id"
         return 1
         ;;
     esac
   done
-  for _cw_domain_cleanup_key in $(cw_etcdctl get --prefix \
-    /certwarden/issued --keys-only 2> /dev/null | sed '/^$/d'); do
+  _cw_domain_cleanup_has_issued=false
+  _cw_domain_cleanup_keys=$(cw_etcdctl get --prefix \
+    /certwarden/issued --keys-only 2> /dev/null) || {
+      cw_fail "could not read the issued namespace before cleanup"
+      return 1
+    }
+  for _cw_domain_cleanup_key in $(printf '%s\n' \
+    "$_cw_domain_cleanup_keys" | sed '/^$/d'); do
     case $_cw_domain_cleanup_key in
-      /certwarden/issued/1) ;;
+      /certwarden/issued/1) _cw_domain_cleanup_has_issued=true ;;
       *)
         cw_fail "refusing to delete unrelated issued key $_cw_domain_cleanup_key"
         return 1
         ;;
     esac
   done
-  curl --silent --show-error --max-time 5 --request DELETE \
-    --header "X-API-KEY: $CW_E2E_ADMIN_KEY" \
-    --output /dev/null \
-    "$(cw_admin_url /apisix/admin/ssls/1)" 2> /dev/null || true
-  cw_etcdctl del /certwarden/issued/1 > /dev/null 2>&1 || true
+  if [ "$_cw_domain_cleanup_has_ssl" = true ]; then
+    _cw_domain_cleanup_code=$(cw_admin_delete_status \
+      "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls/1)
+    case $_cw_domain_cleanup_code in
+      200 | 204 | 404) ;;
+      *)
+        cw_fail "failed to delete SSL resource 1 (HTTP $_cw_domain_cleanup_code)"
+        return 1
+        ;;
+    esac
+  fi
+  if [ "$_cw_domain_cleanup_has_issued" = true ]; then
+    cw_etcdctl del /certwarden/issued/1 > /dev/null 2>&1 || {
+      cw_fail "failed to delete issued copy 1"
+      return 1
+    }
+  fi
   cw_wait_for "domain state cleanup" cw_domain_state_empty
 }
 

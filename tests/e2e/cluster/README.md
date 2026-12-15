@@ -19,7 +19,8 @@ host-network operational template.
   DNS.
 
 The Certwarden image is built once from `certwarden-a` and reused by the other
-two contexts. All published host ports are parameterized; defaults are
+two contexts. All published host ports are parameterized and bind `127.0.0.1`;
+defaults are
 `34000/35000` (Pebble), `38053/38055` (challtestsrv), `32379-32381` (etcd),
 `39180-39182` (APISIX Admin), and `39443-39445` (APISIX serving).
 
@@ -123,8 +124,15 @@ Evidence lives under `.e2e-evidence/cluster-<run-id>/` by default, outside
 
 `collect` reduces Admin responses to metadata, stores no issued-copy private
 key, sanitizes Compose logs, and removes any file containing a private-key
-block before writing the manifest. `down` removes only the run's Compose
-project and preserves the evidence.
+block before writing the manifest. Sanitizer redaction is a sticky failure and
+raw temporary logs live outside the evidence tree. Every published test port
+binds `127.0.0.1` only; services and volumes carry a run-generation label, and
+`down` refuses a project from another generation, verifies containers/volumes
+are gone, and preserves the evidence. `publish-evidence.sh` stages only one
+run directory, verifies its clean security record, rescans all staged files
+including hidden files, and is the only tree CI uploads. Coverage requires the
+final manifest completion and clean scan record and consumes the nightly
+generator result; stale scenario results are invalidated at scenario start.
 ## Nightly/manual failure scenarios (#19)
 
 `scenarios/` contains reusable failure-recovery scenarios. They are not part
@@ -258,7 +266,10 @@ coverage report. There is no per-ticket workflow.
 
 `tests/e2e/coverage.sh` consumes `pr-registration.json`, #19/#20/#23
 `*.tier.json`, #20 `metadata.json`, and #21 `*.meta` plus the current run
-evidence. It writes `coverage.json` and `coverage.md`:
+evidence. It writes `coverage.json` and `coverage.md`; present runs require
+clean private-key records and a successful final manifest/no-op completion,
+and the nightly workflow passes `--nightly-result` so its generator failure
+gates the report:
 
 ```sh
 sh tests/e2e/coverage.sh \

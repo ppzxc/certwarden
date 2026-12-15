@@ -265,10 +265,13 @@ cw_scenario_record_admin_writes() {
       rm -f "$_cw_admin_writes_raw"
       return 1
     fi
-    cw_sanitize_stream < "$_cw_admin_writes_raw" |
-      grep -E '"(PUT|POST|PATCH|DELETE) /apisix/admin/[^"]* HTTP/[0-9.]+" [0-9]{3}' \
-        > "$_cw_admin_writes_log" || true
-    rm -f "$_cw_admin_writes_raw"
+    _cw_admin_writes_san=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/admin-writes-$_cw_admin_writes_node.san
+    cw_sanitize_to \
+      "scenarios/$_cw_admin_writes_label/admin-writes-$_cw_admin_writes_node.log" \
+      "$_cw_admin_writes_san" < "$_cw_admin_writes_raw" || true
+    grep -E '"(PUT|POST|PATCH|DELETE) /apisix/admin/[^"]* HTTP/[0-9.]+" [0-9]{3}' \
+      "$_cw_admin_writes_san" > "$_cw_admin_writes_log" || true
+    rm -f "$_cw_admin_writes_raw" "$_cw_admin_writes_san"
     _cw_admin_writes_count=$(wc -l < "$_cw_admin_writes_log" |
       tr -d '[:space:]')
     jq -n \

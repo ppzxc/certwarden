@@ -456,6 +456,17 @@ PY
   [ "$output" = 201 ]
   cw_scenario_proxy_stop proxytest hold-response
 }
+@test "scenario lock reads distinguish etcd failure from a clear lock" {
+  cw_etcdctl() { return 1; }
+  run cw_scenario_lock_value
+  [ "$status" -ne 0 ]
+
+  cw_etcdctl() { return 0; }
+  run cw_scenario_lock_value
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
 @test "scenario serial lock is idempotent and releases" {
   CW_E2E_STATE_DIR=$BATS_TEST_TMPDIR/serial-state
   export CW_E2E_STATE_DIR

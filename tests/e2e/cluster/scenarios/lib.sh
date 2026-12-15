@@ -184,11 +184,14 @@ cw_scenario_cycle_wait() {
     > "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.rc"
   printf '%s\n' "$_cw_sc_wait_cycle_rc" \
     > "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.exit"
+  mkdir -p "${CW_E2E_TMP:-${TMPDIR:-/tmp}}"
+  _cw_sc_wait_raw=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/$_cw_sc_wait_scenario-$_cw_sc_wait_name.raw.log
   docker logs "$_cw_sc_wait_container" \
-    > "$_cw_sc_wait_dir/$_cw_sc_wait_name.raw.log" 2>&1 || true
-  cw_sanitize_stream < "$_cw_sc_wait_dir/$_cw_sc_wait_name.raw.log" \
-    > "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.log"
-  rm -f "$_cw_sc_wait_dir/$_cw_sc_wait_name.raw.log"
+    > "$_cw_sc_wait_raw" 2>&1 || true
+  cw_sanitize_to "cycles/$_cw_sc_wait_name.log" \
+    "$CW_E2E_RUN_DIR/cycles/$_cw_sc_wait_name.log" \
+    < "$_cw_sc_wait_raw" || true
+  rm -f "$_cw_sc_wait_raw"
   docker rm -f "$_cw_sc_wait_container" > /dev/null 2>&1 || true
   cw_scenario20_event "$_cw_sc_wait_scenario" cycle-wait \
     "$(jq -cn --arg name "$_cw_sc_wait_name" \
@@ -202,7 +205,12 @@ cw_scenario_cycle_rc() {
 }
 
 cw_scenario_lock_value() {
-  cw_etcdctl get /locks/certwarden --print-value-only 2> /dev/null || true
+  _cw_scenario_lock_read=$(cw_etcdctl get /locks/certwarden \
+    --print-value-only 2> /dev/null) || {
+      cw_fail "could not read the Cycle lock"
+      return 1
+    }
+  printf '%s\n' "$_cw_scenario_lock_read"
 }
 
 cw_scenario_container_host_prefix() {
@@ -219,7 +227,7 @@ cw_scenario_assert_lock_owned_by() {
   _cw_sc_owner_scenario=$1
   _cw_sc_owner_name=$2
   _cw_sc_owner_prefix=$(cw_scenario_container_host_prefix "$_cw_sc_owner_scenario" "$_cw_sc_owner_name") || return 1
-  _cw_sc_owner_marker=$(cw_scenario_lock_value)
+  _cw_sc_owner_marker=$(cw_scenario_lock_value) || return 1
   case $_cw_sc_owner_marker in
     "$_cw_sc_owner_prefix "*)
       return 0
@@ -243,7 +251,7 @@ cw_scenario_wait_lock_held_for() {
   _cw_sc_wait_for_i=0
   _cw_sc_wait_for_max=$((_cw_sc_wait_for_timeout * 5))
   while [ "$_cw_sc_wait_for_i" -lt "$_cw_sc_wait_for_max" ]; do
-    _cw_sc_wait_for_marker=$(cw_scenario_lock_value)
+    _cw_sc_wait_for_marker=$(cw_scenario_lock_value) || return 1
     case $_cw_sc_wait_for_marker in
       "$_cw_sc_wait_for_prefix "*)
         return 0
@@ -267,7 +275,8 @@ cw_scenario_wait_lock_held() {
   _cw_sc_wait_held_i=0
   _cw_sc_wait_held_max=$((_cw_sc_wait_held_timeout * 5))
   while [ "$_cw_sc_wait_held_i" -lt "$_cw_sc_wait_held_max" ]; do
-    if [ -n "$(cw_scenario_lock_value)" ]; then
+    _cw_sc_wait_held_marker=$(cw_scenario_lock_value) || return 1
+    if [ -n "$_cw_sc_wait_held_marker" ]; then
       return 0
     fi
     _cw_sc_wait_held_i=$((_cw_sc_wait_held_i + 1))
@@ -282,7 +291,8 @@ cw_scenario_wait_lock_clear() {
   _cw_sc_wait_clear_i=0
   _cw_sc_wait_clear_max=$((_cw_sc_wait_clear_timeout * 5))
   while [ "$_cw_sc_wait_clear_i" -lt "$_cw_sc_wait_clear_max" ]; do
-    if [ -z "$(cw_scenario_lock_value)" ]; then
+    _cw_sc_wait_clear_marker=$(cw_scenario_lock_value) || return 1
+    if [ -z "$_cw_sc_wait_clear_marker" ]; then
       return 0
     fi
     _cw_sc_wait_clear_i=$((_cw_sc_wait_clear_i + 1))
@@ -297,9 +307,8 @@ cw_scenario_lock_snapshot() {
   _cw_sc_lock_label=$2
   _cw_sc_lock_dir=$(cw_scenario_dir "$_cw_sc_lock_scenario")
   _cw_sc_lock_json=$(cw_etcdctl get /locks/certwarden \
-    --write-out=json 2> /dev/null || printf '{}')
-  [ -n "$_cw_sc_lock_json" ] || _cw_sc_lock_json='{}'
-  _cw_sc_lock_marker=$(cw_scenario_lock_value)
+    --write-out=json 2> /dev/null) || return 1
+  _cw_sc_lock_marker=$(cw_scenario_lock_value) || return 1
   _cw_sc_lock_lease=$(printf '%s' "$_cw_sc_lock_json" | jq -r '
     if (.kvs | type) == "array" and (.kvs | length) > 0
     then ((.kvs[0].lease // 0) | tonumber? // 0)
@@ -435,7 +444,10 @@ cw_scenario_assert_no_issued() {
   _cw_sc_no_issued_id=$1
   _cw_sc_no_issued_value=$(cw_etcdctl get \
     "/certwarden/issued/$_cw_sc_no_issued_id" --print-value-only \
-    2> /dev/null || true)
+    2> /dev/null) || {
+      cw_fail "could not read issued copy $_cw_sc_no_issued_id"
+      return 1
+    }
   if [ -n "$_cw_sc_no_issued_value" ]; then
     cw_fail "issued copy $_cw_sc_no_issued_id exists"
     return 1
@@ -622,6 +634,8 @@ cw_scenario_begin() {
   export CW_SCENARIO_TIMING_SENSITIVE CW_SCENARIO_STARTED_AT
   export CW_SCENARIO_STARTED_EPOCH
   _cw_sc_begin_dir=$(cw_scenario_dir "$CW_SCENARIO_NAME")
+  rm -f "$_cw_sc_begin_dir/result.json" \
+    "$CW_E2E_RUN_DIR/features/$CW_SCENARIO_NAME.json"
   jq -n \
     --arg name "$CW_SCENARIO_NAME" \
     --argjson issue 20 \

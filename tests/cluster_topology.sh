@@ -108,6 +108,35 @@ assert_jq 'cluster services must not use host networking' '
 assert_jq 'cluster services must not pin container names' '
   [.services[] | select(has("container_name"))] | length == 0
 '
+assert_jq 'cluster host ports must bind loopback only' '
+  [.services[] | .ports[]? | select(.host_ip != "127.0.0.1")] | length == 0
+'
+assert_jq 'cluster services must carry the run generation label' '
+  all(.services[]; ((.labels // {}) | has("certwarden.e2e.generation")))
+'
+assert_jq 'cluster volumes must carry the run generation label' '
+  all(.volumes[]; ((.labels // {}) | has("certwarden.e2e.generation")))
+'
+if ! docker compose -f "$root/tests/e2e/compose.yml" \
+  config --format json > "$tmp/single.json" 2> "$tmp/single.err"; then
+  cat "$tmp/single.err" >&2
+  fail "single-node compose did not render"
+fi
+if ! jq -e '
+  [.services[] | .ports[]? | select(.host_ip != "127.0.0.1")] | length == 0
+' "$tmp/single.json" > /dev/null; then
+  fail "single-node host ports must bind loopback only"
+fi
+if ! jq -e '
+  all(.services[]; ((.labels // {}) | has("certwarden.e2e.generation")))
+' "$tmp/single.json" > /dev/null; then
+  fail "single-node services must carry the run generation label"
+fi
+if ! jq -e '
+  all(.volumes[]; ((.labels // {}) | has("certwarden.e2e.generation")))
+' "$tmp/single.json" > /dev/null; then
+  fail "single-node volumes must carry the run generation label"
+fi
 assert_jq 'Certwarden contexts must stay in compose down volume cleanup' '
   all(.services["certwarden-a", "certwarden-b", "certwarden-c"];
     has("profiles") | not)

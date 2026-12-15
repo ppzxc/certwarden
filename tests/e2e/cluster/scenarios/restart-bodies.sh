@@ -17,8 +17,9 @@ cw_scenario_restart_process_body() {
 
   _cw_restart_process_log=$_cw_restart_process_dir/restart.log
   _cw_restart_process_rc=0
-  cw_compose restart etcd1 etcd2 etcd3 \
-    > "$_cw_restart_process_log" 2>&1 || _cw_restart_process_rc=$?
+  cw_run_logged overwrite "scenarios/$_cw_restart_process_name/restart.log" \
+    "$_cw_restart_process_log" cw_compose restart etcd1 etcd2 etcd3 ||
+    _cw_restart_process_rc=$?
   cat "$_cw_restart_process_log"
   if [ "$_cw_restart_process_rc" -eq 0 ]; then
     for _cw_restart_process_etcd in \
@@ -38,8 +39,9 @@ cw_scenario_restart_process_body() {
       _cw_restart_process_rc=$?
   fi
   if [ "$_cw_restart_process_rc" -eq 0 ]; then
-    cw_compose restart apisix1 apisix2 apisix3 \
-      >> "$_cw_restart_process_log" 2>&1 || _cw_restart_process_rc=$?
+    cw_run_logged append "scenarios/$_cw_restart_process_name/restart.log" \
+      "$_cw_restart_process_log" \
+      cw_compose restart apisix1 apisix2 apisix3 || _cw_restart_process_rc=$?
     cat "$_cw_restart_process_log"
   fi
   if [ "$_cw_restart_process_rc" -eq 0 ]; then
@@ -155,8 +157,10 @@ cw_scenario_recreate_preserve_body() {
 
   _cw_restart_recreate_log=$_cw_restart_recreate_dir/recreate.log
   _cw_restart_recreate_rc=0
-  cw_compose up -d --force-recreate etcd1 etcd2 etcd3 \
-    > "$_cw_restart_recreate_log" 2>&1 || _cw_restart_recreate_rc=$?
+  cw_run_logged overwrite "scenarios/$_cw_restart_recreate_name/recreate.log" \
+    "$_cw_restart_recreate_log" \
+    cw_compose up -d --force-recreate etcd1 etcd2 etcd3 ||
+    _cw_restart_recreate_rc=$?
   cat "$_cw_restart_recreate_log"
   if [ "$_cw_restart_recreate_rc" -eq 0 ]; then
     for _cw_restart_recreate_etcd in \
@@ -176,8 +180,10 @@ cw_scenario_recreate_preserve_body() {
       _cw_restart_recreate_rc=$?
   fi
   if [ "$_cw_restart_recreate_rc" -eq 0 ]; then
-    cw_compose up -d --force-recreate apisix1 apisix2 apisix3 \
-      >> "$_cw_restart_recreate_log" 2>&1 || _cw_restart_recreate_rc=$?
+    cw_run_logged append "scenarios/$_cw_restart_recreate_name/recreate.log" \
+      "$_cw_restart_recreate_log" \
+      cw_compose up -d --force-recreate apisix1 apisix2 apisix3 ||
+      _cw_restart_recreate_rc=$?
     cat "$_cw_restart_recreate_log"
   fi
   if [ "$_cw_restart_recreate_rc" -eq 0 ]; then
@@ -294,8 +300,8 @@ cw_scenario_reinit_volumes_body() {
 
   _cw_restart_reinit_down_log=$_cw_restart_reinit_dir/down.log
   _cw_restart_reinit_down_rc=0
-  cw_compose down -v --remove-orphans \
-    > "$_cw_restart_reinit_down_log" 2>&1 ||
+  cw_run_logged overwrite "scenarios/$_cw_restart_reinit_name/down.log" \
+    "$_cw_restart_reinit_down_log" cw_compose down -v --remove-orphans ||
     _cw_restart_reinit_down_rc=$?
   cat "$_cw_restart_reinit_down_log"
   [ "$_cw_restart_reinit_down_rc" -eq 0 ] || return 1
@@ -310,7 +316,8 @@ cw_scenario_reinit_volumes_body() {
 
   _cw_restart_reinit_up_log=$_cw_restart_reinit_dir/up.log
   _cw_restart_reinit_up_rc=0
-  cw_up_start > "$_cw_restart_reinit_up_log" 2>&1 ||
+  cw_run_logged overwrite "scenarios/$_cw_restart_reinit_name/up.log" \
+    "$_cw_restart_reinit_up_log" cw_up_start ||
     _cw_restart_reinit_up_rc=$?
   cat "$_cw_restart_reinit_up_log"
   [ "$_cw_restart_reinit_up_rc" -eq 0 ] || return 1
@@ -468,14 +475,16 @@ cw_scenario_restart_simultaneous_body() {
 
   _cw_restart_sim_log=$_cw_restart_sim_dir/simultaneous.log
   _cw_restart_sim_rc=0
-  cw_compose stop \
-    etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv \
-    > "$_cw_restart_sim_log" 2>&1 || _cw_restart_sim_rc=$?
+  cw_run_logged overwrite "scenarios/$_cw_restart_sim_name/simultaneous.log" \
+    "$_cw_restart_sim_log" cw_compose stop \
+    etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv ||
+    _cw_restart_sim_rc=$?
   cat "$_cw_restart_sim_log"
   if [ "$_cw_restart_sim_rc" -eq 0 ]; then
-    cw_compose up -d \
-      etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv \
-      >> "$_cw_restart_sim_log" 2>&1 || _cw_restart_sim_rc=$?
+    cw_run_logged append "scenarios/$_cw_restart_sim_name/simultaneous.log" \
+      "$_cw_restart_sim_log" cw_compose up -d \
+      etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv ||
+      _cw_restart_sim_rc=$?
     cat "$_cw_restart_sim_log"
   fi
   [ "$_cw_restart_sim_rc" -eq 0 ] || return 1
@@ -500,8 +509,8 @@ cw_scenario_restart_simultaneous_body() {
   fi
   _cw_restart_sim_apisix=false
   if [ "$_cw_restart_sim_etcd_ready" = true ] &&
-    cw_compose up -d apisix1 apisix2 apisix3 \
-      >> "$_cw_restart_sim_log" 2>&1 &&
+    cw_run_logged append "scenarios/$_cw_restart_sim_name/simultaneous.log" \
+      "$_cw_restart_sim_log" cw_compose up -d apisix1 apisix2 apisix3 &&
     cw_wait_for 'APISIX 1' cw_cluster_check_apisix_one \
       "$CW_E2E_APISIX1_ADMIN_PORT" &&
     cw_wait_for 'APISIX 2' cw_cluster_check_apisix_one \
@@ -617,13 +626,15 @@ cw_scenario_restart_ordered_body() {
 
   _cw_restart_ordered_log=$_cw_restart_ordered_dir/ordered.log
   _cw_restart_ordered_rc=0
-  cw_compose stop \
-    etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv \
-    > "$_cw_restart_ordered_log" 2>&1 || _cw_restart_ordered_rc=$?
+  cw_run_logged overwrite "scenarios/$_cw_restart_ordered_name/ordered.log" \
+    "$_cw_restart_ordered_log" cw_compose stop \
+    etcd1 etcd2 etcd3 apisix1 apisix2 apisix3 pebble challtestsrv ||
+    _cw_restart_ordered_rc=$?
   cat "$_cw_restart_ordered_log"
   if [ "$_cw_restart_ordered_rc" -eq 0 ]; then
-    cw_compose up -d etcd1 etcd2 etcd3 \
-      >> "$_cw_restart_ordered_log" 2>&1 || _cw_restart_ordered_rc=$?
+    cw_run_logged append "scenarios/$_cw_restart_ordered_name/ordered.log" \
+      "$_cw_restart_ordered_log" cw_compose up -d etcd1 etcd2 etcd3 ||
+      _cw_restart_ordered_rc=$?
     cat "$_cw_restart_ordered_log"
   fi
   [ "$_cw_restart_ordered_rc" -eq 0 ] || return 1
@@ -636,8 +647,9 @@ cw_scenario_restart_ordered_body() {
       'quorum 3 reached before APISIX start'
   fi
   if [ "$_cw_restart_ordered_etcd" = true ]; then
-    cw_compose up -d apisix1 apisix2 apisix3 \
-      >> "$_cw_restart_ordered_log" 2>&1 || _cw_restart_ordered_rc=$?
+    cw_run_logged append "scenarios/$_cw_restart_ordered_name/ordered.log" \
+      "$_cw_restart_ordered_log" cw_compose up -d apisix1 apisix2 apisix3 ||
+      _cw_restart_ordered_rc=$?
     cat "$_cw_restart_ordered_log"
   fi
   [ "$_cw_restart_ordered_rc" -eq 0 ] || return 1
@@ -654,8 +666,8 @@ cw_scenario_restart_ordered_body() {
       'all Admin endpoints ready before Certwarden Cycles'
   fi
   _cw_restart_ordered_deps=false
-  if cw_compose up -d pebble challtestsrv \
-    >> "$_cw_restart_ordered_log" 2>&1 &&
+  if cw_run_logged append "scenarios/$_cw_restart_ordered_name/ordered.log" \
+    "$_cw_restart_ordered_log" cw_compose up -d pebble challtestsrv &&
     cw_wait_for Pebble cw_check_pebble &&
     cw_wait_for challtestsrv cw_check_challtestsrv; then
     _cw_restart_ordered_deps=true

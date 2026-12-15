@@ -3,18 +3,23 @@
 # topology.sh: extracted from harness.sh.
 # Sourced by harness.sh; definitions only.
 
-cw_cluster_etcdctl() {
-  timeout 10s docker compose -p "$CW_E2E_PROJECT" \
-    -f "$CW_E2E_COMPOSE_FILE" exec -T etcd1 \
-    etcdctl --endpoints=http://127.0.0.1:2379 "$@"
-}
-
 cw_etcdctl_member() {
   _cw_etcdctl_member_service=$1
   shift
   timeout 10s docker compose -p "$CW_E2E_PROJECT" \
     -f "$CW_E2E_COMPOSE_FILE" exec -T "$_cw_etcdctl_member_service" \
     etcdctl --endpoints=http://127.0.0.1:2379 "$@"
+}
+
+cw_cluster_etcdctl() {
+  for _cw_cluster_etcdctl_service in etcd1 etcd2 etcd3; do
+    if _cw_cluster_etcdctl_out=$(cw_etcdctl_member \
+      "$_cw_cluster_etcdctl_service" "$@"); then
+      printf '%s\n' "$_cw_cluster_etcdctl_out"
+      return 0
+    fi
+  done
+  return 1
 }
 
 cw_cluster_etcd_health_port() {

@@ -6,6 +6,7 @@ CW_E2E_ROOT=${CW_E2E_ROOT:-$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)}
 CW_E2E_DIR=${CW_E2E_DIR:-$CW_E2E_ROOT/tests/e2e}
 CW_E2E_EVIDENCE_ROOT=${CW_E2E_EVIDENCE_ROOT:-$CW_E2E_ROOT/.e2e-evidence}
 CW_E2E_STATE_DIR=${CW_E2E_STATE_DIR:-$CW_E2E_EVIDENCE_ROOT/state}
+CW_E2E_LOCK_DIR=${CW_E2E_LOCK_DIR:-$CW_E2E_EVIDENCE_ROOT/.locks}
 CW_E2E_COMPOSE_FILE=${CW_E2E_COMPOSE_FILE:-$CW_E2E_DIR/compose.yml}
 
 cw_e2e_defaults() {
@@ -42,12 +43,21 @@ cw_sh_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+cw_state_env_value() {
+  _cw_state_env_file=$1
+  _cw_state_env_key=$2
+  [ -f "$_cw_state_env_file" ] || return 0
+  sed -n "s/^${_cw_state_env_key}='\\([^']*\\)'\$/\\1/p" \
+    "$_cw_state_env_file" 2> /dev/null | tail -n 1
+}
+
 cw_state_index_write() {
   mkdir -p "$CW_E2E_STATE_DIR"
   {
     printf 'run_id=%s\n' "$CW_E2E_RUN_ID"
     printf 'project=%s\n' "$CW_E2E_PROJECT"
     printf 'evidence_dir=%s\n' "$CW_E2E_RUN_DIR"
+    printf 'generation=%s\n' "${CW_E2E_RUN_GENERATION:-}"
     printf 'owned=%s\n' "${CW_E2E_OWNED:-0}"
     printf 'started=%s\n' "${CW_E2E_STARTED:-0}"
   } > "$CW_E2E_STATE_DIR/current.tmp"
@@ -55,7 +65,85 @@ cw_state_index_write() {
 }
 
 cw_state_index_clear() {
+  [ -f "$CW_E2E_STATE_DIR/current" ] || return 0
+  _cw_clear_dir=$(sed -n 's/^evidence_dir=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  _cw_clear_gen=$(sed -n 's/^generation=//p' \
+    "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  if [ -n "${CW_E2E_RUN_DIR:-}" ] && [ -n "$_cw_clear_dir" ] &&
+    [ "$_cw_clear_dir" != "$CW_E2E_RUN_DIR" ]; then
+    return 0
+  fi
+  if [ -n "${CW_E2E_RUN_GENERATION:-}" ] && [ -n "$_cw_clear_gen" ] &&
+    [ "$_cw_clear_gen" != "$CW_E2E_RUN_GENERATION" ]; then
+    return 0
+  fi
   rm -f "$CW_E2E_STATE_DIR/current"
+}
+
+cw_new_generation() {
+  _cw_generation=$(od -An -N8 -tx1 /dev/urandom 2> /dev/null |
+    tr -d ' \n' || true)
+  if [ -z "$_cw_generation" ]; then
+    _cw_generation="$(date +%s)-$$"
+  fi
+  printf '%s\n' "$_cw_generation"
+}
+
+cw_manager_lock_acquire() {
+  if [ "${CW_E2E_MANAGER_LOCK_HELD:-0}" = 1 ]; then
+    return 0
+  fi
+  if ! command -v flock > /dev/null 2>&1; then
+    cw_fail "flock is required to coordinate E2E run ownership"
+    return 1
+  fi
+  mkdir -p "$CW_E2E_LOCK_DIR" || return 1
+  exec 7> "$CW_E2E_LOCK_DIR/manager.lock" || return 1
+  if ! flock -x -w "${CW_E2E_LOCK_TIMEOUT:-60}" 7; then
+    exec 7>&-
+    cw_fail "timed out waiting for the E2E run state lock"
+    return 1
+  fi
+  CW_E2E_MANAGER_LOCK_HELD=1
+  export CW_E2E_MANAGER_LOCK_HELD
+}
+
+cw_manager_lock_release() {
+  if [ "${CW_E2E_MANAGER_LOCK_HELD:-0}" != 1 ]; then
+    return 0
+  fi
+  flock -u 7 2> /dev/null || true
+  exec 7>&-
+  CW_E2E_MANAGER_LOCK_HELD=0
+  export CW_E2E_MANAGER_LOCK_HELD
+}
+
+cw_run_dir_active() {
+  _cw_run_dir_active=$1
+  [ -f "$_cw_run_dir_active/state/env" ] || return 1
+  [ "$(cw_state_env_value "$_cw_run_dir_active/state/env" \
+    CW_E2E_STARTED)" = 1 ]
+}
+
+cw_active_run_dir() {
+  _cw_active_candidate=
+  if [ -f "$CW_E2E_STATE_DIR/current" ]; then
+    _cw_active_candidate=$(sed -n 's/^evidence_dir=//p' \
+      "$CW_E2E_STATE_DIR/current" 2> /dev/null | tail -n 1)
+  fi
+  if [ -z "$_cw_active_candidate" ] && [ -n "${CW_E2E_RUN_POINTER:-}" ]; then
+    if [ -f "$CW_E2E_RUN_POINTER" ]; then
+      IFS= read -r _cw_active_candidate < "$CW_E2E_RUN_POINTER" ||
+        _cw_active_candidate=
+    fi
+  fi
+  if [ -n "$_cw_active_candidate" ] &&
+    cw_run_dir_active "$_cw_active_candidate"; then
+    printf '%s\n' "$_cw_active_candidate"
+    return 0
+  fi
+  return 1
 }
 
 cw_env_snapshot() {
@@ -107,6 +195,8 @@ cw_state_write() {
   {
     printf 'CW_E2E_RUN_ID=%s\n' "$(cw_sh_quote "$CW_E2E_RUN_ID")"
     printf 'CW_E2E_PROJECT=%s\n' "$(cw_sh_quote "$CW_E2E_PROJECT")"
+    printf 'CW_E2E_RUN_GENERATION=%s\n' \
+      "$(cw_sh_quote "${CW_E2E_RUN_GENERATION:-}")"
     printf 'CW_E2E_OWNED=%s\n' "$(cw_sh_quote "${CW_E2E_OWNED:-0}")"
     printf 'CW_E2E_STARTED=%s\n' "$(cw_sh_quote "${CW_E2E_STARTED:-0}")"
     printf 'CW_E2E_TMP=%s\n' "$(cw_sh_quote "${CW_E2E_TMP:-}")"
@@ -133,7 +223,8 @@ cw_state_write() {
     fi
   } > "$CW_E2E_RUN_DIR/state/env.tmp"
   mv "$CW_E2E_RUN_DIR/state/env.tmp" "$CW_E2E_RUN_DIR/state/env"
-  if [ -n "${CW_E2E_RUN_ID:-}" ] && [ -n "${CW_E2E_PROJECT:-}" ]; then
+  if [ -n "${CW_E2E_RUN_ID:-}" ] && [ -n "${CW_E2E_PROJECT:-}" ] &&
+    [ "${CW_E2E_SKIP_INDEX:-0}" != 1 ]; then
     cw_state_index_write
   fi
 }
@@ -145,6 +236,7 @@ cw_state_load() {
   . "$_cw_state_file"
   cw_e2e_defaults
   export CW_E2E_RUN_ID CW_E2E_PROJECT CW_E2E_OWNED CW_E2E_STARTED CW_E2E_TMP
+  export CW_E2E_RUN_GENERATION
   export CW_E2E_RUN_PREFIX CW_E2E_TOPOLOGY CW_E2E_SIMULATION
   if command -v cw_state_load_extra > /dev/null 2>&1; then
     cw_state_load_extra
@@ -166,14 +258,22 @@ cw_run_new() {
       return 1
       ;;
   esac
+  if [ -e "$CW_E2E_RUN_DIR" ]; then
+    if [ ! -d "$CW_E2E_RUN_DIR" ] ||
+      [ -n "$(ls -A "$CW_E2E_RUN_DIR" 2> /dev/null)" ]; then
+      cw_fail "run directory already exists; use a new run ID or --new: $CW_E2E_RUN_DIR"
+      return 1
+    fi
+  fi
   CW_E2E_CREATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  CW_E2E_RUN_GENERATION=$(cw_new_generation)
   CW_E2E_OWNED=${CW_E2E_OWNED:-0}
   CW_E2E_STARTED=${CW_E2E_STARTED:-0}
   if [ -z "${CW_E2E_TMP:-}" ]; then
     CW_E2E_TMP=$(mktemp -d "${TMPDIR:-/tmp}/certwarden-e2e-$CW_E2E_RUN_ID.XXXXXX")
   fi
   export CW_E2E_RUN_ID CW_E2E_RUN_DIR CW_E2E_PROJECT CW_E2E_CREATED_AT
-  export CW_E2E_OWNED CW_E2E_STARTED CW_E2E_TMP
+  export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED CW_E2E_TMP
   mkdir -p "$CW_E2E_RUN_DIR/state" "$CW_E2E_RUN_DIR/cycles" \
     "$CW_E2E_RUN_DIR/certificates" "$CW_E2E_RUN_DIR/issued" \
     "$CW_E2E_RUN_DIR/locks" "$CW_E2E_RUN_DIR/doctor" \
@@ -244,6 +344,17 @@ cw_admin_status() {
   fi
   printf '%s\n' "${_cw_admin_response##*
 }"
+}
+
+cw_admin_delete_status() {
+  _cw_admin_delete_key=$1
+  _cw_admin_delete_path=$2
+  _cw_admin_delete_code=$(curl --silent --show-error --max-time 5 \
+    --request DELETE --header "X-API-KEY: $_cw_admin_delete_key" \
+    --output /dev/null --write-out '%{http_code}' \
+    "$(cw_admin_url "$_cw_admin_delete_path")" 2> /dev/null) ||
+    _cw_admin_delete_code=000
+  printf '%s\n' "$_cw_admin_delete_code"
 }
 
 cw_admin_request() {
@@ -463,7 +574,12 @@ cw_assert_issued_fingerprint() {
 }
 
 cw_assert_lock_clear() {
-  [ -z "$(cw_etcdctl get /locks/certwarden --print-value-only)" ] || {
+  _cw_lock_clear_value=$(cw_etcdctl get /locks/certwarden \
+    --print-value-only 2> /dev/null) || {
+      cw_fail "could not read the Cycle lock"
+      return 1
+    }
+  [ -z "$_cw_lock_clear_value" ] || {
     cw_fail "Cycle lock was not released"
     return 1
   }
@@ -493,7 +609,8 @@ cw_run_cycle() {
   cw_compose run --rm --no-deps -T "$@" \
     "${CW_E2E_CERTWARDEN_SERVICE:-certwarden}" run-cycle \
     > "$_cw_cycle_tmp" 2>&1 || _cw_cycle_rc=$?
-  cw_sanitize_stream < "$_cw_cycle_tmp" > "$_cw_cycle_log"
+  cw_sanitize_to "cycles/$_cw_cycle_name.log" "$_cw_cycle_log" \
+    < "$_cw_cycle_tmp" || true
   printf '%s\n' "$_cw_cycle_rc" > "$CW_E2E_RUN_DIR/cycles/$_cw_cycle_name.rc"
   printf '%s\n' "$_cw_cycle_rc" > "$CW_E2E_RUN_DIR/cycles/$_cw_cycle_name.exit"
   cat "$_cw_cycle_log"
@@ -525,7 +642,7 @@ cw_assert_no_acme_log() {
 }
 
 cw_log_has_acme_success() {
-  grep -Eq 'Cert success\.?' "$1"
+  grep -Eq 'Cert success\.' "$1"
 }
 
 cw_log_has_dns01_txt() {
@@ -622,17 +739,30 @@ cw_up_start() {
 }
 
 cw_cmd_up() {
+  cw_manager_lock_acquire || return 1
+  _cw_cmd_up_outer_rc=0
+  cw_cmd_up_locked "$@" || _cw_cmd_up_outer_rc=$?
+  cw_manager_lock_release
+  return "$_cw_cmd_up_outer_rc"
+}
+
+cw_cmd_up_locked() {
   _cw_up_mode=${1:-}
-  _cw_up_explicit=0
-  if [ -n "${CW_E2E_RUN_DIR:-}" ] || [ -n "${CW_E2E_RUN_ID:-}" ]; then
-    _cw_up_explicit=1
+  _cw_up_target_dir=
+  if [ -n "${CW_E2E_RUN_DIR:-}" ]; then
+    _cw_up_target_dir=$CW_E2E_RUN_DIR
+  elif [ -n "${CW_E2E_RUN_ID:-}" ]; then
+    _cw_up_target_dir=$CW_E2E_EVIDENCE_ROOT/$CW_E2E_RUN_ID
   fi
+  _cw_up_explicit=0
+  [ -z "$_cw_up_target_dir" ] || _cw_up_explicit=1
   _cw_up_env_snapshot=$(mktemp "${TMPDIR:-/tmp}/certwarden-e2e-env.XXXXXX")
   cw_env_snapshot "$_cw_up_env_snapshot"
+  _cw_up_active_dir=$(cw_active_run_dir || true)
   if [ "$_cw_up_mode" = --new ]; then
-    if cw_run_open && [ "${CW_E2E_STARTED:-0}" = 1 ]; then
+    if [ -n "$_cw_up_active_dir" ]; then
       rm -f "$_cw_up_env_snapshot"
-      cw_fail "run $CW_E2E_RUN_ID is active; run down first"
+      cw_fail "run $_cw_up_active_dir is active; run down first"
       return 1
     fi
     cw_env_restore "$_cw_up_env_snapshot"
@@ -643,16 +773,37 @@ cw_cmd_up() {
     CW_E2E_TMP=
     CW_E2E_OWNED=0
     CW_E2E_STARTED=0
+    CW_E2E_RUN_GENERATION=
     export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT CW_E2E_TMP
-    export CW_E2E_OWNED CW_E2E_STARTED
-    cw_run_new
-  elif cw_run_open && [ "${CW_E2E_STARTED:-0}" = 1 ]; then
-    rm -f "$_cw_up_env_snapshot"
-    :
+    export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+    cw_run_new || return 1
   elif [ "$_cw_up_explicit" = 1 ]; then
+    if [ -n "$_cw_up_active_dir" ]; then
+      _cw_up_norm_target=$(CDPATH='' cd -- "$_cw_up_target_dir" 2> /dev/null &&
+        pwd -P || printf '%s' "$_cw_up_target_dir")
+      _cw_up_norm_active=$(CDPATH='' cd -- "$_cw_up_active_dir" 2> /dev/null &&
+        pwd -P || printf '%s' "$_cw_up_active_dir")
+      if [ "$_cw_up_norm_target" != "$_cw_up_norm_active" ]; then
+        rm -f "$_cw_up_env_snapshot"
+        cw_fail "run $_cw_up_active_dir is active; run down first"
+        return 1
+      fi
+      cw_env_restore "$_cw_up_env_snapshot"
+      rm -f "$_cw_up_env_snapshot"
+      CW_E2E_RUN_DIR=$_cw_up_active_dir
+      export CW_E2E_RUN_DIR
+      cw_run_open || return 1
+    else
+      cw_env_restore "$_cw_up_env_snapshot"
+      rm -f "$_cw_up_env_snapshot"
+      cw_run_new || return 1
+    fi
+  elif [ -n "$_cw_up_active_dir" ]; then
     cw_env_restore "$_cw_up_env_snapshot"
     rm -f "$_cw_up_env_snapshot"
-    cw_run_new
+    CW_E2E_RUN_DIR=$_cw_up_active_dir
+    export CW_E2E_RUN_DIR
+    cw_run_open || return 1
   else
     cw_env_restore "$_cw_up_env_snapshot"
     rm -f "$_cw_up_env_snapshot"
@@ -662,14 +813,17 @@ cw_cmd_up() {
     CW_E2E_TMP=
     CW_E2E_OWNED=0
     CW_E2E_STARTED=0
+    CW_E2E_RUN_GENERATION=
     export CW_E2E_RUN_DIR CW_E2E_RUN_ID CW_E2E_PROJECT CW_E2E_TMP
-    export CW_E2E_OWNED CW_E2E_STARTED
-    cw_run_new
+    export CW_E2E_RUN_GENERATION CW_E2E_OWNED CW_E2E_STARTED
+    cw_run_new || return 1
   fi
+  mkdir -p "${CW_E2E_TMP:-${TMPDIR:-/tmp}}"
   _cw_up_log_tmp=${CW_E2E_TMP:-${TMPDIR:-/tmp}}/up.log
   _cw_up_rc=0
   cw_up_start > "$_cw_up_log_tmp" 2>&1 || _cw_up_rc=$?
-  cw_sanitize_stream < "$_cw_up_log_tmp" > "$CW_E2E_RUN_DIR/up.log"
+  cw_sanitize_to up.log "$CW_E2E_RUN_DIR/up.log" \
+    < "$_cw_up_log_tmp" || true
   printf '%s\n' "$_cw_up_rc" > "$CW_E2E_RUN_DIR/up.exit"
   cat "$CW_E2E_RUN_DIR/up.log"
   rm -f "$_cw_up_log_tmp"
@@ -810,22 +964,66 @@ cw_cmd_doctor() {
 }
 
 cw_cmd_down() {
-  if ! cw_run_open; then
+  cw_manager_lock_acquire || return 1
+  _cw_cmd_down_outer_rc=0
+  cw_cmd_down_locked || _cw_cmd_down_outer_rc=$?
+  cw_manager_lock_release
+  return "$_cw_cmd_down_outer_rc"
+}
+
+cw_cmd_down_locked() {
+  _cw_down_candidate=$(cw_run_path || true)
+  if [ -z "$_cw_down_candidate" ]; then
+    if [ -n "${CW_E2E_RUN_ID:-}" ] || [ -n "${CW_E2E_PROJECT:-}" ]; then
+      cw_down_missing_state_check ""
+      return $?
+    fi
     cw_log "no run state; nothing to remove"
     return 0
+  fi
+  if [ ! -d "$_cw_down_candidate" ]; then
+    cw_down_missing_state_check "$_cw_down_candidate"
+    return $?
+  fi
+  if [ -f "$_cw_down_candidate/state/env" ]; then
+    if ! cw_run_open; then
+      cw_fail "could not load run state from $_cw_down_candidate"
+      return 1
+    fi
+  elif cw_state_load_index_for_dir "$_cw_down_candidate"; then
+    cw_log "recovered run state from the shared index"
+  else
+    cw_down_missing_state_check "$_cw_down_candidate"
+    return $?
   fi
   mkdir -p "$CW_E2E_RUN_DIR/down"
   _cw_down_rc=0
   if [ "${CW_E2E_OWNED:-0}" = 1 ] && [ "${CW_E2E_STARTED:-0}" = 1 ]; then
-    _cw_down_tmp=$CW_E2E_RUN_DIR/down/.down.log.tmp
-    if cw_compose down -v --remove-orphans > "$_cw_down_tmp" 2>&1; then
-      _cw_down_rc=0
+    if ! cw_assert_project_generation; then
+      printf 'refusing down: compose project/volumes %s belong to another run generation\n' \
+        "$CW_E2E_PROJECT" > "$CW_E2E_RUN_DIR/down/down.log"
+      _cw_down_rc=1
     else
-      _cw_down_rc=$?
+      _cw_down_tmp=$(mktemp \
+        "${TMPDIR:-/tmp}/certwarden-e2e-down.XXXXXX") || return 1
+      if cw_compose down -v --remove-orphans > "$_cw_down_tmp" 2>&1; then
+        _cw_down_rc=0
+      else
+        _cw_down_rc=$?
+      fi
+      cw_sanitize_to down/down.log "$CW_E2E_RUN_DIR/down/down.log" \
+        < "$_cw_down_tmp" || true
+      rm -f "$_cw_down_tmp"
+      if [ "$_cw_down_rc" -eq 0 ]; then
+        _cw_down_remaining_containers=$(cw_project_containers)
+        _cw_down_remaining_volumes=$(cw_project_volumes)
+        if [ -n "$_cw_down_remaining_containers" ] ||
+          [ -n "$_cw_down_remaining_volumes" ]; then
+          cw_fail "compose project $CW_E2E_PROJECT still has containers or volumes after down"
+          _cw_down_rc=1
+        fi
+      fi
     fi
-    cw_sanitize_stream < "$_cw_down_tmp" \
-      > "$CW_E2E_RUN_DIR/down/down.log" || true
-    rm -f "$_cw_down_tmp"
   elif [ "${CW_E2E_OWNED:-0}" = 1 ]; then
     printf 'compose project %s is already down; skipped\n' \
       "$CW_E2E_PROJECT" > "$CW_E2E_RUN_DIR/down/down.log"
@@ -839,7 +1037,17 @@ cw_cmd_down() {
     CW_E2E_OWNED=0
     CW_E2E_STARTED=0
     export CW_E2E_OWNED CW_E2E_STARTED
+    _cw_down_skip_prev=${CW_E2E_SKIP_INDEX+x}
+    _cw_down_skip_old=${CW_E2E_SKIP_INDEX-}
+    CW_E2E_SKIP_INDEX=1
+    export CW_E2E_SKIP_INDEX
     cw_state_write
+    if [ "$_cw_down_skip_prev" = x ]; then
+      CW_E2E_SKIP_INDEX=$_cw_down_skip_old
+      export CW_E2E_SKIP_INDEX
+    else
+      unset CW_E2E_SKIP_INDEX
+    fi
     cw_state_index_clear
     case ${CW_E2E_TMP:-} in
       "${TMPDIR:-/tmp}"/certwarden-e2e-*) rm -rf "$CW_E2E_TMP" ;;

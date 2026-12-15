@@ -34,8 +34,10 @@ cw_scenario_ca_dns_failure_case() {
     }
   _cw_cdf_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_cdf_rc=0
-  cw_compose "$_cw_cdf_fault_action" "$_cw_cdf_dependency" \
-    >> "$_cw_cdf_dir/compose-faults.log" 2>&1 || _cw_cdf_rc=$?
+  cw_run_logged append "scenarios/$_cw_cdf_name/compose-faults.log" \
+    "$_cw_cdf_dir/compose-faults.log" \
+    cw_compose "$_cw_cdf_fault_action" "$_cw_cdf_dependency" ||
+    _cw_cdf_rc=$?
   cw_scenario_fault "$_cw_cdf_name" "$_cw_cdf_fault_action" \
     "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -71,8 +73,10 @@ cw_scenario_ca_dns_failure_case() {
 
   _cw_cdf_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_cdf_rc=0
-  cw_compose "$_cw_cdf_restore_action" "$_cw_cdf_dependency" \
-    >> "$_cw_cdf_dir/compose-faults.log" 2>&1 || _cw_cdf_rc=$?
+  cw_run_logged append "scenarios/$_cw_cdf_name/compose-faults.log" \
+    "$_cw_cdf_dir/compose-faults.log" \
+    cw_compose "$_cw_cdf_restore_action" "$_cw_cdf_dependency" ||
+    _cw_cdf_rc=$?
   cw_scenario_fault "$_cw_cdf_name" "$_cw_cdf_restore_action" \
     "$_cw_cdf_dependency" "$_cw_cdf_rc" "$_cw_cdf_started" \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

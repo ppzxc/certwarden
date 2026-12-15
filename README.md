@@ -53,13 +53,16 @@ Each run gets its own Compose project and evidence directory under
 serving Certificates and fingerprints, issued-copy metadata, lock state,
 doctor output, Compose/etcd/APISIX state, and a manifest. Private key
 material is redacted or removed. `down` keeps the evidence, and `make clean`
-only removes `.cache`, so it cannot delete evidence. CI uploads the evidence
-whether the end-to-end job passes or fails.
+only removes `.cache`, so it cannot delete evidence. CI publishes a selected,
+rescanned evidence copy only when its security record is clean, and uploads
+that published artifact whether the end-to-end job passes or fails; test
+failure evidence is retained only when that scan is clean.
 
 Host ports can be overridden per run with `CW_E2E_PEBBLE_PORT`,
 `CW_E2E_PEBBLE_MGMT_PORT`, `CW_E2E_CHALLTESTSRV_DNS_PORT`,
 `CW_E2E_CHALLTESTSRV_HTTP_PORT`, `CW_E2E_ETCD_PORT`,
-`CW_E2E_APISIX_ADMIN_PORT`, and `CW_E2E_APISIX_SSL_PORT`.
+`CW_E2E_APISIX_ADMIN_PORT`, and `CW_E2E_APISIX_SSL_PORT`. Every published
+test port binds loopback `127.0.0.1`.
 
 ### Three-Node cluster end-to-end
 

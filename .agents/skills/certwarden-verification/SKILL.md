@@ -124,6 +124,8 @@ The required success evidence is:
 - Every requested `features/*.json` has `result: "success"` and `rc: 0`.
 - `security/private-key-scan.txt` contains `private key scan: clean`. A
   `private key scan: removed` result fails the run, manifest, and coverage;
+  a missing scan record is also a failure rather than clean, and redaction of
+  a raw log is sticky even after the offending file is removed;
   the security rc is sticky for that run.
 - `certificates/`, `issued/`, `locks/`, `apisix/`, `etcd/`, `cycles/`, and
   `persistence/` contain the feature-specific observations described in the
@@ -300,7 +302,10 @@ three-host, and Cloudflare/Let's Encrypt staging. Unexecuted entries are
 `unverified`, never `passed`. PR and nightly/manual tiers are listed with
 duration and timeout. Per-layer, per-scenario Bats ownership comes from
 `tests/e2e/bats-coverage.json`; a scenario without a declared Bats test stays
-`unverified` even when the Bats suite passes.
+`unverified` even when the Bats suite passes. A present run needs a clean
+private-key scan record and a final manifest `result: success`/`exit_code: 0`;
+scenarios from a failed or incomplete run are effective `failed`, and the
+nightly workflow passes `--nightly-result` to gate the report.
 
 ### Maintenance outcomes
 

@@ -25,7 +25,8 @@ Stages:
   all      up, doctor, drive all, collect, down (default).
 
 Environment:
-  CW_E2E_RUN_ID          Reuse or name a run directory.
+  CW_E2E_RUN_ID          Name a new run directory (existing non-empty
+                         directories are rejected for new attempts).
   CW_E2E_RUN_DIR         Use an explicit evidence directory.
   CW_E2E_EVIDENCE_ROOT   Evidence root (default: .e2e-evidence).
   CW_E2E_STATE_DIR       Run state directory (default: evidence root/state).

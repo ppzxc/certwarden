@@ -60,7 +60,9 @@ The final line must be `private key scan: clean`.
 ## 함정
 
 - Keep must follow a real issuance in this run; an empty APISIX endpoint has
-  nothing to preserve and is not a keep proof.
+  nothing to preserve and is not a keep proof. If the serving certificate or
+  issued copy cannot be read, the harness fails read-only and never starts a
+  write-capable issuance Cycle from `drive keep`.
 - A zero exit code alone is insufficient. All three unchanged checks must be
   true, and `acme_invoked` must be false.
 - The blank ACME settings and read-only Admin key are intentional tripwires.

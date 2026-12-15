@@ -24,7 +24,8 @@ cw_scenario_apisix_failure_run() {
   # One APISIX stops. The other two must keep serving the same Certificate.
   _cw_af_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_af_rc=0
-  cw_compose stop apisix2 >> "$_cw_af_dir/compose-faults.log" 2>&1 ||
+  cw_run_logged append "scenarios/$_cw_af_name/compose-faults.log" \
+    "$_cw_af_dir/compose-faults.log" cw_compose stop apisix2 ||
     _cw_af_rc=$?
   cw_scenario_fault "$_cw_af_name" stop apisix2 "$_cw_af_rc" \
     "$_cw_af_started" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -74,7 +75,8 @@ cw_scenario_apisix_failure_run() {
   # The restarted APISIX must catch up to the current SSL resource.
   _cw_af_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_af_rc=0
-  cw_compose restart apisix2 >> "$_cw_af_dir/compose-faults.log" 2>&1 ||
+  cw_run_logged append "scenarios/$_cw_af_name/compose-faults.log" \
+    "$_cw_af_dir/compose-faults.log" cw_compose restart apisix2 ||
     _cw_af_rc=$?
   cw_scenario_fault "$_cw_af_name" restart apisix2 "$_cw_af_rc" \
     "$_cw_af_started" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -95,8 +97,9 @@ cw_scenario_apisix_failure_run() {
   # return, and a keep Cycle must prove that no issuance/write is needed.
   _cw_af_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   _cw_af_rc=0
-  cw_compose restart apisix1 apisix2 apisix3 \
-    >> "$_cw_af_dir/compose-faults.log" 2>&1 || _cw_af_rc=$?
+  cw_run_logged append "scenarios/$_cw_af_name/compose-faults.log" \
+    "$_cw_af_dir/compose-faults.log" \
+    cw_compose restart apisix1 apisix2 apisix3 || _cw_af_rc=$?
   cw_scenario_fault "$_cw_af_name" restart all-apisix "$_cw_af_rc" \
     "$_cw_af_started" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   [ "$_cw_af_rc" -eq 0 ] || return 1
