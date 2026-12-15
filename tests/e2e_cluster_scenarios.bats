@@ -202,6 +202,24 @@ EOF
     "$CERTWARDEN_ROOT/.github/workflows/e2e-nightly.yml"
 }
 
+@test "nightly coverage requires the non-manual scopes and adds cluster-manual for manual tier" {
+  workflow=$CERTWARDEN_ROOT/.github/workflows/e2e-nightly.yml
+  grep -Fq 'required_scopes="bats,single-node,cluster-pr,cluster-nightly"' \
+    "$workflow"
+  grep -Fq "CW_E2E_REQUIRE_MANUAL_SCOPE: \${{ github.event_name == 'workflow_dispatch' && inputs.tier == 'manual' && '1' || '0' }}" \
+    "$workflow"
+  grep -Fq 'if [ "$CW_E2E_REQUIRE_MANUAL_SCOPE" = "1" ]; then' \
+    "$workflow"
+  grep -Fq 'required_scopes="$required_scopes,cluster-manual"' \
+    "$workflow"
+  grep -Fq -- '--require-executed "$required_scopes"' "$workflow"
+  grep -Fq -- '--tier "${{ inputs.tier || '\''nightly'\'' }}"' "$workflow"
+  grep -Fq -- '--single-result artifacts/results/single-node' "$workflow"
+  grep -Fq -- '--cluster-result artifacts/results/cluster-matrix' "$workflow"
+  grep -Fq -- '--nightly-result artifacts/meta/nightly-run-meta.json' "$workflow"
+  grep -Fq -- '--bats-result artifacts/bats/bats-result.json' "$workflow"
+}
+
 @test "cluster CLI documents and validates the scenario stage" {
   run "$CERTWARDEN_ROOT/tests/e2e/cluster/run.sh" help
   [ "$status" -eq 0 ]
