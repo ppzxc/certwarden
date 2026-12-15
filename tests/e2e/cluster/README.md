@@ -283,3 +283,19 @@ The report separates Bats, single Node, single-host cluster simulation, real
 `unverified`, never `passed`. PR and nightly/manual scenarios are listed
 separately, with duration and timeout. `make test-e2e-coverage` runs the
 aggregator against the default evidence root.
+
+The report CLI accepts `--require-executed` with comma-separated `bats`,
+`single-node`, `cluster-pr`, `cluster-nightly`, and `cluster-manual`. A
+required scope fails the command when any entry in it is `unverified` or
+`failed`. Both report files and the `.execution` scope results are written
+before the non-zero exit. Without the option, `unverified` entries do not fail
+the report. Blocked external tiers remain `unverified` and are rejected as
+required scopes. The nightly workflow requires
+`bats,single-node,cluster-pr,cluster-nightly` for scheduled and non-manual
+dispatch runs and adds `cluster-manual` for a manual dispatch.
+
+`make test-e2e-full` runs lint, contract/Bats tests, single-Node E2E, cluster
+nightly E2E with manual scenarios included, and strict coverage requiring all
+five scopes. Each E2E layer uses its isolated port block and preserves
+evidence. The target continues through a failed layer to generate the report
+and exits non-zero. It is not part of `make ci`.

@@ -109,7 +109,12 @@ sh tests/e2e/cluster/run.sh down
 
 `drive all` runs the PR cluster core. The nightly/manual matrix is
 `make test-e2e-cluster-nightly`; the restart-only entry is
-`make test-e2e-cluster-restart`; coverage is `make test-e2e-coverage`.
+`make test-e2e-cluster-restart`; coverage is `make test-e2e-coverage`. The
+local full matrix is `make test-e2e-full`. It runs lint, contract/Bats tests,
+single-Node E2E, cluster nightly E2E with manual scenarios included, and strict
+coverage requiring all five execution scopes. Each E2E layer uses its isolated
+port block and preserves evidence. If a layer fails, the target continues to
+write the coverage report and exits non-zero. It is not part of `make ci`.
 
 ## Coverage matrix
 
@@ -179,7 +184,13 @@ those external prerequisites.
   scan record; scenario rows keep `asserted_result` separate from the
   effective gated `result`.
 - `coverage.sh` exits non-zero when any tier or scenario is `failed`.
-  `unverified` entries alone do not fail the report. Explicit missing
+  `unverified` entries alone do not fail the report unless
+  `--require-executed` requires that scope. The option accepts comma-separated
+  `bats`, `single-node`, `cluster-pr`, `cluster-nightly`, and
+  `cluster-manual`. A required scope fails when any of its entries is
+  `unverified` or `failed`. Both reports and the `.execution` scope results are
+  written before the non-zero exit. Empty lists, unknown scope names, and
+  blocked external tier names are usage errors. Explicit missing
   `--single-run`/`--cluster-run` paths are errors. The nightly workflow
   passes single-node and cluster job result metadata plus its generator result
   with `--nightly-result`, so failed jobs or missing evidence artifacts gate
@@ -201,11 +212,21 @@ The unified `.github/workflows/e2e-nightly.yml` runs Bats, single-Node E2E,
 the #18-#21 cluster failure matrix, the #23 restart matrix, and the #14
 follow-up domain-expansion scenario on a schedule and on `workflow_dispatch`. Scheduled runs exclude the timing-sensitive
 manual #20 scenario and leave it `unverified`; a manual dispatch with
-`tier=manual` includes it. The local `make test-e2e-cluster-nightly` wrapper
-includes it by default unless `CW_E2E_NIGHTLY_INCLUDE_MANUAL=0` is set. Every
-run uploads sanitized selected evidence through the publisher script and a
-coverage report, including failed test runs whose security scan is clean;
-security failures are not published.
+`tier=manual` includes it. The nightly workflow requires
+`bats,single-node,cluster-pr,cluster-nightly` on scheduled and non-manual
+dispatch runs. A manual dispatch adds `cluster-manual`. The local
+`make test-e2e-cluster-nightly` wrapper includes the manual scenario by
+default unless `CW_E2E_NIGHTLY_INCLUDE_MANUAL=0` is set. Every run uploads
+sanitized selected evidence through the publisher script and a coverage
+report, including failed test runs whose security scan is clean. Security
+failures are not published.
+
+`make test-e2e-full` is the local full-matrix entry point. It runs lint,
+contract/Bats tests, single-Node E2E, cluster nightly E2E with manual
+scenarios included, and strict coverage requiring all five scopes. It uses
+the isolated port block for each E2E layer and preserves evidence. When a layer
+fails, the target continues through the remaining layers, writes the coverage
+report, and exits non-zero. It is not part of `make ci`.
 
 `tests/e2e/coverage.sh` (or `make test-e2e-coverage`) writes `coverage.json`
 and `coverage.md`. It consumes the PR registration, #19/#20/#23
@@ -235,6 +256,15 @@ Every skill/feature-map maintenance run ends in exactly one of these states:
   and Let's Encrypt staging are blocked until credentials, public DNS, and
   staging access are available. Record the attempted path and the unmet
   prerequisite; do not mark it verified.
+
+The verification scope is the Certwarden Cycle lifecycle: Bats contract
+tests, single-Node E2E, and the single-host cluster simulation across PR,
+nightly, and manual tiers. Real three-host and Cloudflare/Let's Encrypt staging
+remain blocked or manual gates. ACME protocol lifecycle features outside the
+implemented DNS-01 issuance and renewal path, including revocation,
+deactivation, account key rollover, external account binding, HTTP-01,
+TLS-ALPN-01, bad nonce handling, and rate limit handling, are out of scope.
+Do not report blocked or out-of-scope entries as passed.
 
 Product regressions found during acceptance are reported separately as
 product defects. Do not hide them by editing the feature map or skill. Do not

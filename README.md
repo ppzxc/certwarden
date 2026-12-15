@@ -297,10 +297,18 @@ includes it. This is the only nightly/manual workflow.
 Local equivalents:
 
 ```sh
+make test-e2e-full              # lint, tests, single-Node, cluster nightly/manual, strict coverage
 make test-e2e-cluster-nightly   # full #18-#23 cluster matrix; manual included by default
 make test-e2e-cluster-restart   # #23 restart matrix only
 make test-e2e-coverage          # coverage.json + coverage.md
 ```
+
+`make test-e2e-full` runs lint, the contract/Bats suite, the single-Node
+one-shot E2E with its isolated port block, the cluster nightly one-shot E2E
+with manual scenarios included and its isolated port block, and strict
+coverage. It records the Bats result in `.e2e-evidence/bats-result.json`. If a
+layer fails, the target still runs the remaining layers and writes the
+coverage report, then exits non-zero. The target is not part of `make ci`.
 
 `make test-e2e-cluster-nightly` sets `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` unless
 overridden; set it to `0` to reproduce the scheduled selection.
@@ -311,6 +319,24 @@ entries are `unverified`, never `passed`; PR and nightly/manual tiers are listed
 separately with duration and timeout. A tier or scenario with a failed test,
 failed final cleanup manifest, or non-clean private-key scan gates the report
 as `failed`.
+
+Pass `--require-executed` to `tests/e2e/coverage.sh` to require execution
+scopes. The option accepts comma-separated `bats`, `single-node`, `cluster-pr`,
+`cluster-nightly`, and `cluster-manual`. The report is written before a
+required scope fails the command. A required scope fails when any of its entries
+is `unverified` or `failed`. Without the option, the report stays
+informational and `unverified` entries do not fail the command. Blocked
+external tiers cannot be required. The nightly workflow requires
+`bats,single-node,cluster-pr,cluster-nightly` on scheduled and non-manual
+dispatch runs. A `tier=manual` dispatch adds `cluster-manual`; scheduled runs
+leave the manual scenario `unverified`.
+
+Real three-host and Cloudflare/Let's Encrypt staging remain blocked or manual
+gates and are never reported as passed. ACME protocol lifecycle features
+outside the implemented DNS-01 issuance and renewal path, such as revocation,
+deactivation, account key rollover, external account binding, HTTP-01,
+TLS-ALPN-01, bad nonce handling, and rate limit handling, are out of scope for
+this verification.
 
 ## Verification skill and feature map
 
