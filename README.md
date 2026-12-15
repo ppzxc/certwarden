@@ -116,8 +116,11 @@ different **Leader** locks:
    match the intended keep/issue/renew action. Verify the shared etcd lock and
    APISIX **SSL resource** before resuming scheduled **Cycles** on all
    **Nodes**.
-5. To roll back, stop schedules again and revert the `.env` keys and image
-   together; do not run mixed old/new images or key names across **Nodes**.
+5. To roll back, stop schedules again and revert `docker-compose.yml`, the
+   image, and the `.env` keys together; do not run mixed old/new Compose files,
+   images, or key names across **Nodes**. Then run one manual **Cycle** and
+   verify the shared etcd lock and APISIX **SSL resource** before resuming
+   schedules.
 
 ## Development
 
