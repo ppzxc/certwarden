@@ -87,6 +87,20 @@ cw_scenario_cluster_domain_expansion() {
   _cw_domain_initial_log=$CW_E2E_RUN_DIR/cycles/domain-initial.log
   cw_assert_no_cloudflare "$_cw_domain_initial_log" || return 1
   cw_assert_acme_dns01_log "$_cw_domain_initial_log" || return 1
+  for _cw_domain_initial_spec in \
+    "1:$CW_E2E_APISIX1_SSL_PORT" \
+    "2:$CW_E2E_APISIX2_SSL_PORT" \
+    "3:$CW_E2E_APISIX3_SSL_PORT"
+  do
+    _cw_domain_initial_node=${_cw_domain_initial_spec%%:*}
+    _cw_domain_initial_port=${_cw_domain_initial_spec#*:}
+    cw_cluster_wait_cert_without \
+      "$_cw_domain_initial_port" \
+      "$_cw_domain_sni" \
+      beta.certwarden.test \
+      "$CW_E2E_TMP/domain-initial-apisix$_cw_domain_initial_node.pem" ||
+      return 1
+  done
   cw_cluster_assert_converged domain-initial \
     "$_cw_domain_sni" "$_cw_domain_sni" || return 1
   for _cw_domain_node in 1 2 3; do

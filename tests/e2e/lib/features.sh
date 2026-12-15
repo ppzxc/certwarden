@@ -619,7 +619,7 @@ cw_feature_domain_expansion() {
   _cw_domain_initial_log=$CW_E2E_RUN_DIR/cycles/domain-initial.log
   cw_assert_no_cloudflare "$_cw_domain_initial_log" || return 1
   cw_assert_acme_dns01_log "$_cw_domain_initial_log" || return 1
-  cw_wait_cert alpha.certwarden.test \
+  cw_wait_cert_without alpha.certwarden.test beta.certwarden.test \
     "$CW_E2E_TMP/domain-initial.pem" || return 1
   cw_assert_domains "$CW_E2E_TMP/domain-initial.pem" \
     alpha.certwarden.test || return 1

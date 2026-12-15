@@ -49,6 +49,33 @@ cw_cluster_wait_cert() {
   )
 }
 
+cw_cluster_wait_cert_without() {
+  _cw_cluster_wait_without_port=$1
+  _cw_cluster_wait_without_sni=$2
+  _cw_cluster_wait_without_domain=$3
+  _cw_cluster_wait_without_out=$4
+  _cw_cluster_wait_without_i=0
+  while :; do
+    if cw_cluster_fetch_cert \
+      "$_cw_cluster_wait_without_port" \
+      "$_cw_cluster_wait_without_sni" \
+      "$_cw_cluster_wait_without_out" &&
+      [ -s "$_cw_cluster_wait_without_out" ] &&
+      openssl x509 -in "$_cw_cluster_wait_without_out" -noout \
+        -checkhost "$_cw_cluster_wait_without_sni" > /dev/null 2>&1 &&
+      ! openssl x509 -in "$_cw_cluster_wait_without_out" -noout \
+        -checkhost "$_cw_cluster_wait_without_domain" > /dev/null 2>&1; then
+      return 0
+    fi
+    _cw_cluster_wait_without_i=$((_cw_cluster_wait_without_i + 1))
+    if [ "$_cw_cluster_wait_without_i" -gt 60 ]; then
+      cw_fail "no serving Certificate for $_cw_cluster_wait_without_sni without $_cw_cluster_wait_without_domain on port $_cw_cluster_wait_without_port"
+      return 1
+    fi
+    sleep 1
+  done
+}
+
 cw_cluster_assert_converged() {
   _cw_converged_name=$1
   _cw_converged_sni=$2

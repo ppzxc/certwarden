@@ -344,6 +344,29 @@ cw_wait_cert() {
   done
 }
 
+cw_wait_cert_without() {
+  _cw_wait_without_sni=$1
+  _cw_wait_without_domain=$2
+  _cw_wait_without_out=$3
+  _cw_wait_without_i=0
+  while :; do
+    if cw_fetch_cert "$_cw_wait_without_sni" "$_cw_wait_without_out" &&
+      [ -s "$_cw_wait_without_out" ] &&
+      openssl x509 -in "$_cw_wait_without_out" -noout \
+        -checkhost "$_cw_wait_without_sni" > /dev/null 2>&1 &&
+      ! openssl x509 -in "$_cw_wait_without_out" -noout \
+        -checkhost "$_cw_wait_without_domain" > /dev/null 2>&1; then
+      return 0
+    fi
+    _cw_wait_without_i=$((_cw_wait_without_i + 1))
+    if [ "$_cw_wait_without_i" -gt 60 ]; then
+      cw_fail "no serving Certificate for $_cw_wait_without_sni without $_cw_wait_without_domain"
+      return 1
+    fi
+    sleep 1
+  done
+}
+
 cw_fingerprint() {
   openssl x509 -in "$1" -noout -fingerprint -sha256 | sed 's/^.*=//'
 }
