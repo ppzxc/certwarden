@@ -130,10 +130,10 @@ grep -q 'scenarios/contention.sh' "$root/tests/e2e/cluster/harness.sh" ||
 grep -q 'scenarios/renewal.sh' "$root/tests/e2e/cluster/harness.sh" ||
   fail "cluster harness does not load the renewal scenario"
 grep -q 'cw_drive_one contention cw_feature_cluster_contention' \
-  "$root/tests/e2e/cluster/harness.sh" ||
+  "$root/tests/e2e/cluster/lib/features.sh" ||
   fail "cluster all does not run contention"
 grep -q 'cw_drive_one renewal cw_feature_cluster_renewal' \
-  "$root/tests/e2e/cluster/harness.sh" ||
+  "$root/tests/e2e/cluster/lib/features.sh" ||
   fail "cluster all does not run renewal"
 
 printf '%s\n' 'cluster topology ok'

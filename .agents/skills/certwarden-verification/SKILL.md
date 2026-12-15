@@ -120,7 +120,9 @@ The required success evidence is:
 
 - `manifest.json` has `result: "success"` and `exit_code: 0`.
 - Every requested `features/*.json` has `result: "success"` and `rc: 0`.
-- `security/private-key-scan.txt` contains `private key scan: clean`.
+- `security/private-key-scan.txt` contains `private key scan: clean`. A
+  `private key scan: removed` result fails the run, manifest, and coverage;
+  the security rc is sticky for that run.
 - `certificates/`, `issued/`, `locks/`, `apisix/`, `etcd/`, `cycles/`, and
   `persistence/` contain the feature-specific observations described in the
   feature map.
@@ -262,7 +264,8 @@ Required evidence includes per-Node Cycle logs/rc, per-APISIX serving
 fingerprints, redacted issued/SSL/lock metadata, quorum/member state,
 scenario results, doctor output, and `manifest.json` with
 `topology: single-host-3-node-simulation` and `simulation: true`. The final
-private-key line must be `private key scan: clean`.
+private-key line must be `private key scan: clean`; a `removed` result fails
+the run, manifest, and coverage.
 
 ### Cluster cleanup
 

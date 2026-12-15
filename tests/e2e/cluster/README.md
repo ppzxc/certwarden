@@ -50,12 +50,19 @@ Reusable scenario modules live in `scenarios/`:
 - `common.sh`: gated concurrent `run-cycle` launch, bounded fingerprint
   convergence, serving snapshots, per-scenario issued/lock/APISIX state
   evidence, and leader/keep/renew role selection.
+- `fingerprint.sh`: the shared serving-fingerprint lookup, convergence
+  predicates, and bounded waits used by the scenario modules.
 - `contention.sh`: on empty state, starts all three Cycles together.
   Exactly one Node must issue through ACME and write; the others exit 0
   with `점유` or a later keep. The lock must be clear afterwards.
 - `renewal.sh`: runs a Cycle on the third Node under renewal conditions,
   requires DNS-01 through challtestsrv, and waits until every APISIX serves
   the same new fingerprint with no old fingerprint left.
+- `restart-helpers.sh` / `restart-bodies.sh`: shared restart assertions and
+  lifecycle bodies used by `restart-matrix.sh`.
+
+`cluster/harness.sh` loads only the explicit module allowlist; executable
+#20 entry scripts are never sourced by the harness.
 
 `contention` records the leader and assigns the other two Nodes to `keep`
 and `renewal`, so the three roles are always distinct. `keep` runs a
@@ -207,8 +214,9 @@ Scenario evidence is under `<run>/scenarios/<name>/`:
 `cycles/` also receives the per-**Node** `run-cycle` logs and exit codes, and
 `manifest.json` records `simulation: true` and
 `topology: single-host-3-node-simulation`. The private-key scan applies to
-scenario evidence too. `down` removes only the run's Compose project and
-preserves this evidence.
+scenario evidence too. A `private key scan: removed` result fails the run and
+coverage; `down` removes only the run's Compose project and preserves this
+evidence.
 
 ## Restart matrix and nightly/manual workflow (#23)
 

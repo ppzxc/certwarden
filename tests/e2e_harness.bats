@@ -15,7 +15,7 @@ setup() {
   export CW_E2E_RUN_ID CW_E2E_PROJECT
   mkdir -p "$CW_E2E_RUN_DIR" "$BATS_TEST_TMPDIR/bin"
 
-  cat > "$BATS_TEST_TMPDIR/bin/docker" << 'EOF'
+  cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$DOCKER_STUB_LOG"
 case " $* " in
@@ -45,7 +45,7 @@ EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/docker"
   DOCKER_STUB_LOG=$BATS_TEST_TMPDIR/docker.log
   export DOCKER_STUB_LOG
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   export PATH
 
@@ -59,8 +59,8 @@ EOF
   [ "$status" -eq 0 ]
   for command in up doctor drive collect down all; do
     case $output in
-      *"$command"*) ;;
-      *) return 1 ;;
+    *"$command"*) ;;
+    *) return 1 ;;
     esac
   done
 }
@@ -72,17 +72,17 @@ EOF
 
 @test "evidence root is outside make clean scope" {
   case $CW_E2E_EVIDENCE_ROOT in
-    *.cache*) return 1 ;;
+  *.cache*) return 1 ;;
   esac
   grep -q 'e2e-evidence' "$CERTWARDEN_ROOT/.gitignore"
   run grep -A2 '^clean:' "$CERTWARDEN_ROOT/Makefile"
   [ "$status" -eq 0 ]
   case $output in
-    *.cache*) ;;
-    *) return 1 ;;
+  *.cache*) ;;
+  *) return 1 ;;
   esac
   case $output in
-    *e2e-evidence*) return 1 ;;
+  *e2e-evidence*) return 1 ;;
   esac
 }
 
@@ -94,8 +94,8 @@ EOF
   export ISSUED_JSON
   cw_etcdctl() {
     case " $* " in
-      *" --write-out=json "*) printf '%s' '{"kvs":[{"lease":0}]}' ;;
-      *) printf '%s' "$ISSUED_JSON" ;;
+    *" --write-out=json "*) printf '%s' '{"kvs":[{"lease":0}]}' ;;
+    *) printf '%s' "$ISSUED_JSON" ;;
     esac
   }
 
@@ -151,7 +151,7 @@ EOF
 }
 
 @test "admin status parsing separates a JSON body from the HTTP code" {
-  cat > "$BATS_TEST_TMPDIR/bin/curl" << 'EOF'
+  cat >"$BATS_TEST_TMPDIR/bin/curl" <<'EOF'
 #!/bin/sh
 printf '{"key":"/apisix/ssls/1",\n"value":{"cert":"x"}}\n200'
 EOF
@@ -172,25 +172,107 @@ EOF
     '-----BEGIN PRIVATE KEY-----' \
     'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
     '-----END PRIVATE KEY-----' \
-    > "$CW_E2E_RUN_DIR/leak.pem"
+    >"$CW_E2E_RUN_DIR/leak.pem"
 
-  cw_scrub_evidence
+  run cw_scrub_evidence
+  [ "$status" -ne 0 ]
 
   [ ! -e "$CW_E2E_RUN_DIR/leak.pem" ]
   grep -q 'private key scan: removed' \
     "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
   grep -q 'leak.pem' "$CW_E2E_RUN_DIR/security/private-key-scan.txt"
+  [ "$(cat "$CW_E2E_RUN_DIR/security/private-key-scan.rc")" -eq 1 ]
+
+  run cw_security_gate 0
+  [ "$status" -ne 0 ]
+}
+
+@test "manifest fails and remains failed when private key material is removed" {
+  mkdir -p "$CW_E2E_RUN_DIR"
+  printf '%s\n' \
+    '-----BEGIN PRIVATE KEY-----' \
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' \
+    '-----END PRIVATE KEY-----' \
+    >"$CW_E2E_RUN_DIR/leak.pem"
+
+  run cw_manifest_write 0 all
+  [ "$status" -ne 0 ]
+  run jq -e '
+    .result == "failure"
+    and .exit_code != 0
+    and .security.private_key_scan_rc == 1
+    and .security.private_key_scan == "private key scan: removed"
+  ' "$CW_E2E_RUN_DIR/manifest.json"
+  [ "$status" -eq 0 ]
+
+  # The failure is sticky even though the leaking file is already gone.
+  run cw_manifest_write 0 all
+  [ "$status" -ne 0 ]
+  run jq -e '.result == "failure" and .security.private_key_scan_rc == 1' \
+    "$CW_E2E_RUN_DIR/manifest.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "all failure logging is sanitized before cleanup" {
+  CW_E2E_ALL_ACTIVE=1
+  CW_E2E_ALL_OWNS=1
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  CW_E2E_TMP=$BATS_TEST_TMPDIR/tmp
+  export CW_E2E_ALL_ACTIVE CW_E2E_ALL_OWNS CW_E2E_OWNED CW_E2E_STARTED
+  export CW_E2E_TMP
+  mkdir -p "$CW_E2E_TMP"
+  cw_state_write
+  cw_compose() {
+    case " $* " in
+    *" logs "*)
+      printf '%s\n' \
+        '-----BEGIN PRIVATE KEY-----' \
+        'SECRET_KEY_MATERIAL' \
+        '-----END PRIVATE KEY-----'
+      ;;
+    *" down "*) return 1 ;;
+    esac
+  }
+
+  run cw_all_exit 7
+  [ "$status" -ne 0 ]
+  case $output in
+  *SECRET_KEY_MATERIAL*) return 1 ;;
+  esac
+  [ -f "$CW_E2E_RUN_DIR/logs/compose.log" ]
+  ! grep -q 'SECRET_KEY_MATERIAL' "$CW_E2E_RUN_DIR/logs/compose.log"
+}
+
+@test "down log is sanitized before it is retained" {
+  CW_E2E_OWNED=1
+  CW_E2E_STARTED=1
+  export CW_E2E_OWNED CW_E2E_STARTED
+  cw_state_write
+  cw_compose() {
+    printf '%s\n' \
+      '-----BEGIN PRIVATE KEY-----' \
+      'DOWN_SECRET_MATERIAL' \
+      '-----END PRIVATE KEY-----'
+    return 0
+  }
+
+  run cw_cmd_down
+  [ "$status" -eq 0 ]
+  [ -f "$CW_E2E_RUN_DIR/down/down.log" ]
+  ! grep -q 'DOWN_SECRET_MATERIAL' "$CW_E2E_RUN_DIR/down/down.log"
+  ! grep -q 'PRIVATE KEY' "$CW_E2E_RUN_DIR/down/down.log"
 }
 
 @test "manifest records cycles, certificates, doctor, and files" {
   mkdir -p "$CW_E2E_RUN_DIR/cycles" "$CW_E2E_RUN_DIR/certificates" \
     "$CW_E2E_RUN_DIR/doctor"
-  printf '0\n' > "$CW_E2E_RUN_DIR/cycles/cycle-1.rc"
-  printf '2\n' > "$CW_E2E_RUN_DIR/cycles/recovery-issue.rc"
+  printf '0\n' >"$CW_E2E_RUN_DIR/cycles/cycle-1.rc"
+  printf '2\n' >"$CW_E2E_RUN_DIR/cycles/recovery-issue.rc"
   printf '{"name":"first","sha256":"abc"}\n' \
-    > "$CW_E2E_RUN_DIR/certificates/first.json"
-  printf '0\n' > "$CW_E2E_RUN_DIR/doctor/doctor.rc"
-  printf 'ok: build\n' > "$CW_E2E_RUN_DIR/doctor/doctor.txt"
+    >"$CW_E2E_RUN_DIR/certificates/first.json"
+  printf '0\n' >"$CW_E2E_RUN_DIR/doctor/doctor.rc"
+  printf 'ok: build\n' >"$CW_E2E_RUN_DIR/doctor/doctor.txt"
 
   cw_manifest_write 0 all
 
@@ -210,10 +292,10 @@ EOF
 
 @test "manifest writes large evidence collections without argv overflow" {
   mkdir -p "$CW_E2E_RUN_DIR/bulk" "$CW_E2E_RUN_DIR/cycles"
-  printf '0\n' > "$CW_E2E_RUN_DIR/cycles/cycle-1.rc"
+  printf '0\n' >"$CW_E2E_RUN_DIR/cycles/cycle-1.rc"
   _manifest_bulk_i=0
   while [ "$_manifest_bulk_i" -lt 2500 ]; do
-    : > "$CW_E2E_RUN_DIR/bulk/evidence-$_manifest_bulk_i.dat"
+    : >"$CW_E2E_RUN_DIR/bulk/evidence-$_manifest_bulk_i.dat"
     _manifest_bulk_i=$((_manifest_bulk_i + 1))
   done
 
@@ -246,21 +328,21 @@ EOF
 
 @test "doctor build check rejects an image different from up metadata" {
   mkdir -p "$CW_E2E_RUN_DIR/up"
-  jq -n '{id: "sha256:testimage"}' > "$CW_E2E_RUN_DIR/up/build.json"
+  jq -n '{id: "sha256:testimage"}' >"$CW_E2E_RUN_DIR/up/build.json"
 
   run cw_doctor_build
   [ "$status" -eq 0 ]
   case $output in
-    *"matches up/build.json"*) ;;
-    *) return 1 ;;
+  *"matches up/build.json"*) ;;
+  *) return 1 ;;
   esac
 
-  jq -n '{id: "sha256:stale"}' > "$CW_E2E_RUN_DIR/up/build.json"
+  jq -n '{id: "sha256:stale"}' >"$CW_E2E_RUN_DIR/up/build.json"
   run cw_doctor_build
   [ "$status" -ne 0 ]
   case $output in
-    *"does not match expected"*) ;;
-    *) return 1 ;;
+  *"does not match expected"*) ;;
+  *) return 1 ;;
   esac
 }
 
@@ -273,11 +355,11 @@ EOF
     return 0
   }
   cw_cmd_collect() {
-    : > "$BATS_TEST_TMPDIR/collect-called"
+    : >"$BATS_TEST_TMPDIR/collect-called"
     return 0
   }
   cw_cmd_down() {
-    : > "$BATS_TEST_TMPDIR/down-called"
+    : >"$BATS_TEST_TMPDIR/down-called"
     return 0
   }
 
@@ -290,14 +372,14 @@ EOF
 
 @test "down removes only the owned compose project and preserves evidence" {
   mkdir -p "$CW_E2E_RUN_DIR/state" "$CW_E2E_RUN_DIR/keep"
-  printf 'keep\n' > "$CW_E2E_RUN_DIR/keep/evidence.txt"
+  printf 'keep\n' >"$CW_E2E_RUN_DIR/keep/evidence.txt"
   CW_E2E_OWNED=1
   CW_E2E_STARTED=1
   CW_E2E_TMP=$BATS_TEST_TMPDIR/tmp-run
   export CW_E2E_OWNED CW_E2E_STARTED CW_E2E_TMP
   mkdir -p "$CW_E2E_TMP"
   cw_state_write
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
 
   run cw_cmd_down
 
@@ -306,8 +388,8 @@ EOF
   [ -f "$CW_E2E_RUN_DIR/down/down.rc" ]
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"compose -p certwarden-e2e-test-run"*"down -v --remove-orphans"*) ;;
-    *) return 1 ;;
+  *"compose -p certwarden-e2e-test-run"*"down -v --remove-orphans"*) ;;
+  *) return 1 ;;
   esac
 
   # Evidence stays collectable after cleanup, and a second down is a no-op.
@@ -319,7 +401,7 @@ EOF
   [ "$status" -eq 0 ]
   run jq -e '.command == "collect"' "$CW_E2E_RUN_DIR/manifest.json"
   [ "$status" -eq 0 ]
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
   run cw_cmd_down
   [ "$status" -eq 0 ]
   [ ! -s "$DOCKER_STUB_LOG" ]
@@ -327,7 +409,7 @@ EOF
 
 @test "up --new does not inherit ports or prefix from prior run state" {
   mkdir -p "$CW_E2E_RUN_DIR/state"
-  cat > "$CW_E2E_RUN_DIR/state/env" << 'EOF'
+  cat >"$CW_E2E_RUN_DIR/state/env" <<'EOF'
 CW_E2E_RUN_ID='old-run'
 CW_E2E_PROJECT='certwarden-e2e-old-run'
 CW_E2E_OWNED='0'
@@ -339,7 +421,7 @@ CW_E2E_TOPOLOGY='single-host-3-node-simulation'
 EOF
   cw_up_start() {
     printf '%s|%s\n' "$CW_E2E_PEBBLE_PORT" \
-      "${CW_E2E_RUN_PREFIX:-unset}" > "$BATS_TEST_TMPDIR/up-env"
+      "${CW_E2E_RUN_PREFIX:-unset}" >"$BATS_TEST_TMPDIR/up-env"
     return 0
   }
 
@@ -348,7 +430,7 @@ EOF
   [ "$status" -eq 0 ]
   [ "$(cat "$BATS_TEST_TMPDIR/up-env")" = '24000|unset' ]
   case $CW_E2E_RUN_ID in
-    cluster-*) return 1 ;;
+  cluster-*) return 1 ;;
   esac
 }
 
@@ -365,7 +447,7 @@ EOF
   cw_state_index_write
   active_index=$(cat "$CW_E2E_STATE_DIR/current")
   cw_up_start() {
-    : > "$BATS_TEST_TMPDIR/up-start-called"
+    : >"$BATS_TEST_TMPDIR/up-start-called"
     return 0
   }
 
@@ -388,15 +470,15 @@ EOF
   cw_state_write
   cw_state_index_write
   cw_cmd_collect() {
-    : > "$BATS_TEST_TMPDIR/collect-called"
+    : >"$BATS_TEST_TMPDIR/collect-called"
     return 0
   }
   cw_cmd_down() {
-    : > "$BATS_TEST_TMPDIR/down-called"
+    : >"$BATS_TEST_TMPDIR/down-called"
     return 0
   }
   cw_manifest_write() {
-    : > "$BATS_TEST_TMPDIR/manifest-called"
+    : >"$BATS_TEST_TMPDIR/manifest-called"
     return 0
   }
 
@@ -412,11 +494,11 @@ EOF
 @test "all does not collect or clean a foreign compose project" {
   export DOCKER_STUB_FOREIGN=1
   cw_cmd_collect() {
-    : > "$BATS_TEST_TMPDIR/collect-called"
+    : >"$BATS_TEST_TMPDIR/collect-called"
     return 0
   }
   cw_cmd_down() {
-    : > "$BATS_TEST_TMPDIR/down-called"
+    : >"$BATS_TEST_TMPDIR/down-called"
     return 0
   }
 
@@ -432,20 +514,20 @@ EOF
   CW_E2E_STARTED=0
   export CW_E2E_OWNED CW_E2E_STARTED
   export DOCKER_STUB_FOREIGN=1
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
 
   run cw_cmd_up --new
 
   [ "$status" -ne 0 ]
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"compose -p"*" build"*|*"compose -p"*" up"*) return 1 ;;
+  *"compose -p"*" build"* | *"compose -p"*" up"*) return 1 ;;
   esac
 }
 
 @test "keep cycle blanks ACME and uses a zero renewal threshold" {
   cw_run_cycle() {
-    printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/keep-cycle.args"
+    printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/keep-cycle.args"
     return 0
   }
 
@@ -462,10 +544,10 @@ EOF
 
 @test "preserved state comparison accepts equal snapshots and rejects changes" {
   mkdir -p "$CW_E2E_RUN_DIR/persistence"
-  cat > "$CW_E2E_RUN_DIR/persistence/before.json" << 'JSON'
+  cat >"$CW_E2E_RUN_DIR/persistence/before.json" <<'JSON'
 {"serving_sha256":"AA:BB","issued_recorded_at":100,"ssl_update_time":200}
 JSON
-  cat > "$CW_E2E_RUN_DIR/persistence/after.json" << 'JSON'
+  cat >"$CW_E2E_RUN_DIR/persistence/after.json" <<'JSON'
 {"serving_sha256":"AA:BB","issued_recorded_at":100,"ssl_update_time":200}
 JSON
 
@@ -476,7 +558,7 @@ JSON
 
   jq '.serving_sha256 = "CC:DD"' \
     "$CW_E2E_RUN_DIR/persistence/after.json" \
-    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+    >"$CW_E2E_RUN_DIR/persistence/after.tmp"
   mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
     "$CW_E2E_RUN_DIR/persistence/after.json"
   run cw_assert_snapshot_preserved \
@@ -484,13 +566,13 @@ JSON
     "$CW_E2E_RUN_DIR/persistence/after.json"
   [ "$status" -ne 0 ]
   case $output in
-    *fingerprint*) ;;
-    *) return 1 ;;
+  *fingerprint*) ;;
+  *) return 1 ;;
   esac
 
   jq '.serving_sha256 = "AA:BB" | .issued_recorded_at = 101' \
     "$CW_E2E_RUN_DIR/persistence/after.json" \
-    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+    >"$CW_E2E_RUN_DIR/persistence/after.tmp"
   mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
     "$CW_E2E_RUN_DIR/persistence/after.json"
   run cw_assert_snapshot_preserved \
@@ -498,17 +580,17 @@ JSON
     "$CW_E2E_RUN_DIR/persistence/after.json"
   [ "$status" -ne 0 ]
   case $output in
-    *issued*) ;;
-    *) return 1 ;;
+  *issued*) ;;
+  *) return 1 ;;
   esac
 }
 
 @test "reinitialized state requires a new fingerprint and issuance time" {
   mkdir -p "$CW_E2E_RUN_DIR/persistence"
-  cat > "$CW_E2E_RUN_DIR/persistence/before.json" << 'JSON'
+  cat >"$CW_E2E_RUN_DIR/persistence/before.json" <<'JSON'
 {"serving_sha256":"AA:BB","issued_recorded_at":100,"ssl_update_time":200}
 JSON
-  cat > "$CW_E2E_RUN_DIR/persistence/after.json" << 'JSON'
+  cat >"$CW_E2E_RUN_DIR/persistence/after.json" <<'JSON'
 {"serving_sha256":"CC:DD","issued_recorded_at":101,"ssl_update_time":300}
 JSON
 
@@ -519,7 +601,7 @@ JSON
 
   jq '.serving_sha256 = "AA:BB"' \
     "$CW_E2E_RUN_DIR/persistence/after.json" \
-    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+    >"$CW_E2E_RUN_DIR/persistence/after.tmp"
   mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
     "$CW_E2E_RUN_DIR/persistence/after.json"
   run cw_assert_snapshot_reinitialized \
@@ -529,7 +611,7 @@ JSON
 
   jq '.serving_sha256 = "CC:DD" | .issued_recorded_at = 100' \
     "$CW_E2E_RUN_DIR/persistence/after.json" \
-    > "$CW_E2E_RUN_DIR/persistence/after.tmp"
+    >"$CW_E2E_RUN_DIR/persistence/after.tmp"
   mv "$CW_E2E_RUN_DIR/persistence/after.tmp" \
     "$CW_E2E_RUN_DIR/persistence/after.json"
   run cw_assert_snapshot_reinitialized \
@@ -545,21 +627,21 @@ JSON
   export DOCKER_STUB_OWNED=1
   cw_state_write
   mkdir -p "$CW_E2E_RUN_DIR/up"
-  jq -n '{id: "sha256:testimage"}' > "$CW_E2E_RUN_DIR/up/build.json"
+  jq -n '{id: "sha256:testimage"}' >"$CW_E2E_RUN_DIR/up/build.json"
   cw_check_pebble() { return 0; }
   cw_check_challtestsrv() { return 0; }
   cw_check_etcd() { return 0; }
   cw_check_apisix() { return 0; }
   cw_admin_status() {
     case $1 in
-      bad) printf '401' ;;
-      *) printf '200' ;;
+    bad) printf '401' ;;
+    *) printf '200' ;;
     esac
   }
   cw_port_owner() {
     printf '%s %s' "$CW_E2E_PROJECT" stub-container
   }
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
 
   run cw_cmd_doctor
 
@@ -570,13 +652,13 @@ JSON
   [ "$status" -eq 0 ]
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"image inspect"*) ;;
-    *) return 1 ;;
+  *"image inspect"*) ;;
+  *) return 1 ;;
   esac
   for forbidden in ' up' ' down' ' stop' ' start' ' restart' ' rm' ' build' \
     ' kill' ' exec'; do
     case $output in
-      *"$forbidden"*) return 1 ;;
+    *"$forbidden"*) return 1 ;;
     esac
   done
 }

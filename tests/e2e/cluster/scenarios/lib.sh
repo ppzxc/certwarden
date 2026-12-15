@@ -379,7 +379,9 @@ cw_scenario_admin_delete_ssl() {
     2> /dev/null || printf '000'
 }
 
-cw_scenario_ssl_fingerprint() {
+# Fingerprint the Certificate stored in the APISIX Admin SSL resource. This is
+# distinct from cw_scenario_serving_fingerprint, which reads the TLS endpoint.
+cw_scenario_ssl_resource_fingerprint() {
   _cw_sc_fp_port=$1
   _cw_sc_fp_id=$2
   _cw_sc_fp_json=$(cw_cluster_admin_request_for \
@@ -399,7 +401,7 @@ cw_scenario_wait_ssl() {
   _cw_sc_wait_ssl_i=0
   _cw_sc_wait_ssl_max=$((_cw_sc_wait_ssl_timeout * 5))
   while [ "$_cw_sc_wait_ssl_i" -lt "$_cw_sc_wait_ssl_max" ]; do
-    _cw_sc_wait_ssl_fp=$(cw_scenario_ssl_fingerprint \
+    _cw_sc_wait_ssl_fp=$(cw_scenario_ssl_resource_fingerprint \
       "$_cw_sc_wait_ssl_port" "$_cw_sc_wait_ssl_id" 2> /dev/null || true)
     if [ -n "$_cw_sc_wait_ssl_fp" ]; then
       printf '%s\n' "$_cw_sc_wait_ssl_fp"
@@ -746,7 +748,7 @@ cw_scenario_assert_converged_id() {
     "$CW_E2E_APISIX2_ADMIN_PORT" \
     "$CW_E2E_APISIX3_ADMIN_PORT"
   do
-    _cw_sc_conv_fp=$(cw_scenario_ssl_fingerprint \
+    _cw_sc_conv_fp=$(cw_scenario_ssl_resource_fingerprint \
       "$_cw_sc_conv_port" "$_cw_sc_conv_id") || return 1
     [ -n "$_cw_sc_conv_fp" ] || return 1
   done
