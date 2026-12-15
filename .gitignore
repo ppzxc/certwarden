@@ -25,6 +25,9 @@ third_party/etcd/**/*.zip
 # Pinned lint binaries downloaded by scripts/ensure-lint-tools.sh.
 .cache/
 
+# Per-run E2E evidence. Kept outside make clean's .cache scope.
+/.e2e-evidence/
+
 # Local test and editor debris.
 *.log
 *.tmp

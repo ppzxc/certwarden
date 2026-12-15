@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "scenario": "post-apisix-pre-lock-release",
+  "issue": 20,
+  "tier": "manual",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh scenario post-apisix-pre-lock-release"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "test-only Admin proxy forwards PUT then holds the response",
+    "docker kill --signal=KILL after APISIX applied the write"
+  ],
+  "assertions": [
+    "APISIX applied the write before the Cycle was killed",
+    "the killed Cycle leaves a lock lease which is inspected and revoked",
+    "a different Node converges without duplicate issuance",
+    "the issued copy and serving fingerprint are unchanged"
+  ]
+}

@@ -18,7 +18,9 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 cp Makefile "$tmp/Makefile" 2> /dev/null || fail "Makefile is missing"
 
 make -C "$tmp" help > "$tmp/help.out" 2>&1 || fail "make help failed"
-for target in help lint test test-image test-e2e ci clean; do
+for target in help lint test test-image test-e2e test-e2e-cluster \
+  test-e2e-cluster-restart test-e2e-cluster-nightly test-e2e-coverage \
+  ci clean; do
   grep -q "make $target" "$tmp/help.out" ||
     fail "make help does not document make $target"
 done
@@ -45,6 +47,10 @@ fi
 if [ "${MAKEFILE_TEST_FAIL:-}" = "${0##*/}" ]; then
   exit 1
 fi
+if [ -n "${MAKEFILE_TEST_ENV_LOG:-}" ]; then
+  printf '%s\n' "${CW_E2E_NIGHTLY_INCLUDE_MANUAL-unset}" \
+    > "$MAKEFILE_TEST_ENV_LOG"
+fi
 EOF
   chmod +x "$tmp/$_cw_make_stub_path"
 }
@@ -53,10 +59,14 @@ for script in \
   scripts/lint.sh \
   tests/skeleton.sh \
   tests/node_template.sh \
+  tests/cluster_topology.sh \
+  tests/cluster_scenarios.sh \
   tests/etcd_checksum_gate.sh \
   tests/makefile.sh \
   tests/image_pin.sh \
   tests/e2e/run.sh \
+  tests/e2e/cluster/run.sh \
+  tests/e2e/coverage.sh \
   .cache/bats-core/bin/bats
 do
   cw_make_stub "$script"
@@ -81,6 +91,8 @@ chmod +x "$tmp/bin/git"
 
 test_sequence='skeleton.sh
 node_template.sh
+cluster_topology.sh
+cluster_scenarios.sh
 etcd_checksum_gate.sh
 makefile.sh
 bats tests/*.bats'
@@ -93,10 +105,42 @@ diff -u "$tmp/test.expected" "$MAKEFILE_TEST_LOG" > "$tmp/test.diff" ||
 
 : > "$MAKEFILE_TEST_LOG"
 printf '%s\n' 'lint.sh' "$test_sequence" 'image_pin.sh' 'run.sh' \
-  > "$tmp/ci.expected"
+  'run.sh' > "$tmp/ci.expected"
 make -C "$tmp" ci > "$tmp/ci.out" 2>&1 || fail "make ci failed"
 diff -u "$tmp/ci.expected" "$MAKEFILE_TEST_LOG" > "$tmp/ci.diff" ||
   fail "make ci ran an unexpected command sequence"
+
+: > "$MAKEFILE_TEST_LOG"
+printf 'run.sh restart-matrix\n' > "$tmp/restart.expected"
+make -C "$tmp" test-e2e-cluster-restart > "$tmp/restart.out" 2>&1 ||
+  fail "make test-e2e-cluster-restart failed"
+diff -u "$tmp/restart.expected" "$MAKEFILE_TEST_LOG" > "$tmp/restart.diff" ||
+  fail "make test-e2e-cluster-restart ran an unexpected command"
+
+export MAKEFILE_TEST_ENV_LOG="$tmp/nightly.env"
+: > "$MAKEFILE_TEST_LOG"
+printf 'run.sh nightly\n' > "$tmp/nightly.expected"
+make -C "$tmp" test-e2e-cluster-nightly > "$tmp/nightly.out" 2>&1 ||
+  fail "make test-e2e-cluster-nightly failed"
+diff -u "$tmp/nightly.expected" "$MAKEFILE_TEST_LOG" > "$tmp/nightly.diff" ||
+  fail "make test-e2e-cluster-nightly ran an unexpected command"
+[ "$(cat "$MAKEFILE_TEST_ENV_LOG")" = 1 ] ||
+  fail "make test-e2e-cluster-nightly did not include manual scenarios by default"
+
+: > "$MAKEFILE_TEST_LOG"
+CW_E2E_NIGHTLY_INCLUDE_MANUAL=0 make -C "$tmp" test-e2e-cluster-nightly \
+  > "$tmp/nightly-scheduled.out" 2>&1 ||
+  fail "scheduled-mode test-e2e-cluster-nightly failed"
+[ "$(cat "$MAKEFILE_TEST_ENV_LOG")" = 0 ] ||
+  fail "make test-e2e-cluster-nightly overrode CW_E2E_NIGHTLY_INCLUDE_MANUAL=0"
+unset MAKEFILE_TEST_ENV_LOG
+
+: > "$MAKEFILE_TEST_LOG"
+printf 'coverage.sh\n' > "$tmp/coverage.expected"
+make -C "$tmp" test-e2e-coverage > "$tmp/coverage.out" 2>&1 ||
+  fail "make test-e2e-coverage failed"
+diff -u "$tmp/coverage.expected" "$MAKEFILE_TEST_LOG" > "$tmp/coverage.diff" ||
+  fail "make test-e2e-coverage ran an unexpected command"
 
 : > "$MAKEFILE_TEST_LOG"
 printf 'lint.sh\n' > "$tmp/ci-failure.expected"

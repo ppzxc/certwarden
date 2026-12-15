@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "scenario": "restart-matrix",
+  "script": "restart-matrix.sh",
+  "issue": 23,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 1800,
+  "expected_seconds": 420,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive restart-matrix",
+    "sh tests/e2e/cluster/run.sh restart-matrix"
+  ],
+  "scenarios": [
+    "cluster-restart-process",
+    "cluster-recreate-preserve",
+    "cluster-restart-simultaneous",
+    "cluster-restart-ordered",
+    "cluster-reinit-volumes"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "process restart",
+    "volume-preserving container recreation",
+    "simultaneous full-stack restart",
+    "dependency-ordered restart",
+    "volume-deleting reinitialization"
+  ],
+  "assertions": [
+    "process restart, volume-preserving recreate, and volume-deleting reinitialization are distinct scenarios",
+    "each restart mode reaches etcd quorum, one shared APISIX fingerprint, and a clear lock",
+    "volume-preserving modes keep the issued copy, SSL resource, and fingerprint during the keep Cycle without ACME",
+    "process restart and volume-preserving recreate then force DNS-01 renewal and replace every serving fingerprint",
+    "volume deletion starts empty and performs a fresh first issuance"
+  ]
+}

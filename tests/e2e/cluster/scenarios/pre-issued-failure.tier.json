@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "scenario": "pre-issued-failure",
+  "issue": 20,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh scenario pre-issued-failure"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [
+    "stop pebble before a forced renew Cycle"
+  ],
+  "assertions": [
+    "the forced renew Cycle exits non-zero before writing a new issued copy",
+    "the existing issued copy recorded_at and fingerprint are unchanged",
+    "all APISIXes keep serving the existing Certificate and no partial SSL write occurs"
+  ]
+}

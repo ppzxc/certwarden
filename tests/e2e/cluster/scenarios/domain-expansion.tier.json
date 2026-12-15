@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "scenario": "domain-expansion",
+  "script": "domain-expansion.sh",
+  "issue": 14,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 300,
+  "expected_seconds": 120,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive domain-expansion"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [],
+  "assertions": [
+    "initial one-domain issuance serves only the original Domain set name",
+    "adding a Domain set name forces DNS-01 renewal and replaces the Certificate",
+    "one SSL resource carries both SNIs and all three APISIX endpoints serve the expanded Certificate",
+    "the issued copy and lock converge without duplicate SSL resources"
+  ]
+}
