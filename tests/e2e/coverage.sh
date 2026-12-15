@@ -233,10 +233,43 @@ cw_coverage_scenario_result() {
     "$_cw_result_timeout"
 }
 
+cw_coverage_security() {
+  _cw_security_run=$1
+  _cw_security_rc=0
+  _cw_security_status=unknown
+  if [ -n "$_cw_security_run" ] &&
+    [ -f "$_cw_security_run/manifest.json" ]; then
+    _cw_security_rc=$(jq -r '.security.private_key_scan_rc // 0' \
+      "$_cw_security_run/manifest.json" 2> /dev/null || printf '0')
+    _cw_security_status=$(jq -r '.security.private_key_scan // "unknown"' \
+      "$_cw_security_run/manifest.json" 2> /dev/null || printf 'unknown')
+  fi
+  if [ "$_cw_security_status" = unknown ] &&
+    [ -n "$_cw_security_run" ] &&
+    [ -f "$_cw_security_run/security/private-key-scan.txt" ]; then
+    _cw_security_status=$(head -n 1 \
+      "$_cw_security_run/security/private-key-scan.txt" 2> /dev/null ||
+      printf 'unknown')
+    case $_cw_security_status in
+      'private key scan: removed'*) _cw_security_rc=1 ;;
+    esac
+  fi
+  case $_cw_security_rc in
+    '' | *[!0-9]*) _cw_security_rc=1 ;;
+  esac
+  printf '%s\t%s\n' "$_cw_security_rc" "$_cw_security_status"
+}
+
 single_run=$(cw_coverage_resolve_run \
   "$evidence_root" current "$single_run" || true)
 cluster_run=$(cw_coverage_resolve_run \
   "$evidence_root" cluster-current "$cluster_run" || true)
+single_security=$(cw_coverage_security "$single_run")
+cluster_security=$(cw_coverage_security "$cluster_run")
+single_security_rc=$(printf '%s' "$single_security" | cut -f1)
+single_security_status=$(printf '%s' "$single_security" | cut -f2)
+cluster_security_rc=$(printf '%s' "$cluster_security" | cut -f1)
+cluster_security_status=$(printf '%s' "$cluster_security" | cut -f2)
 
 # Merge metadata sources. Later non-empty values win, so #20 metadata
 # timeouts survive alongside #20 per-scenario tier entrypoints.
@@ -451,9 +484,15 @@ jq -n \
   --argjson bats_executed "$bats_executed" \
   --arg bats_result "$bats_result" \
   --arg bats_evidence "$bats_evidence" \
+  --argjson single_security_rc "$single_security_rc" \
+  --arg single_security_status "$single_security_status" \
+  --argjson cluster_security_rc "$cluster_security_rc" \
+  --arg cluster_security_status "$cluster_security_status" \
   --slurpfile cluster "$tmp/cluster-scenarios.json" \
   --slurpfile single "$tmp/single-scenarios.json" \
   '
+    def gate($result; $ok):
+      if $ok then $result else "failed" end;
     def summarize($list):
       {
         registered: ($list | length),
@@ -472,6 +511,9 @@ jq -n \
     ($cluster[0] // []) as $cluster_scenarios
     | ($single[0] // []) as $single_scenarios
     | ($cluster_scenarios + $single_scenarios) as $all
+    | ($single_security_rc == 0) as $single_security_ok
+    | ($cluster_security_rc == 0) as $cluster_security_ok
+    | ($single_security_ok and $cluster_security_ok) as $all_security_ok
     | {
         schema: 1,
         generated_at: $generated_at,
@@ -492,6 +534,16 @@ jq -n \
             present: (($cluster_run | length) > 0)
           }
         },
+        security: {
+          single_node: {
+            private_key_scan_rc: $single_security_rc,
+            private_key_scan: $single_security_status
+          },
+          single_host_cluster_simulation: {
+            private_key_scan_rc: $cluster_security_rc,
+            private_key_scan: $cluster_security_status
+          }
+        },
         tiers: {
           bats: {
             name: "Bats (ACME-free branch/contract tests)",
@@ -499,14 +551,16 @@ jq -n \
             result: $bats_result,
             evidence: $bats_evidence
           },
-          single_node: ({
+          single_node: (({
             name: "Single Node",
             run: $single_run
-          } + summarize($single_scenarios)),
-          single_host_cluster_simulation: ({
+          } + summarize($single_scenarios))
+          | .result = gate(.result; $single_security_ok)),
+          single_host_cluster_simulation: (({
             name: "Single-host cluster simulation",
             run: $cluster_run
-          } + summarize($cluster_scenarios)),
+          } + summarize($cluster_scenarios))
+          | .result = gate(.result; $cluster_security_ok)),
           real_3_host: {
             name: "Real 3-host",
             executed: false,
@@ -520,10 +574,11 @@ jq -n \
             reason: "manual gate: requires Cloudflare credentials, public DNS, and Let'\''s Encrypt staging access"
           }
         },
-        pr: summarize([$all[] | select(.tier == "pr")]),
-        nightly: summarize([
+        pr: (summarize([$all[] | select(.tier == "pr")])
+          | .result = gate(.result; $all_security_ok)),
+        nightly: (summarize([
           $all[] | select(.tier == "nightly" or .tier == "manual")
-        ]),
+        ]) | .result = gate(.result; $all_security_ok)),
         scenarios: $all
       }
   ' > "$output_dir/coverage.json"
@@ -550,6 +605,8 @@ jq -n \
       "| Real 3-host | false | unverified | \(.real_3_host.reason) |",
       "| Cloudflare / Let'\''s Encrypt staging | false | unverified | \(.cloudflare_le_staging.reason) |"
   ' "$output_dir/coverage.json"
+  jq -r '"Private-key scans: single Node **\(.security.single_node.private_key_scan)** (rc \(.security.single_node.private_key_scan_rc)), cluster **\(.security.single_host_cluster_simulation.private_key_scan)** (rc \(.security.single_host_cluster_simulation.private_key_scan_rc))."' \
+    "$output_dir/coverage.json"
   printf '\n'
 
   printf '## PR tier scenarios\n\n'

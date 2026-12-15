@@ -349,13 +349,12 @@ cw_scenario_assert_serving_fingerprint() {
     _cw_serving_name=${_cw_serving_spec%%:*}
     _cw_serving_port=${_cw_serving_spec#*:}
     _cw_serving_pem=$CW_E2E_TMP/$_cw_serving_label-$_cw_serving_name.pem
-    if ! cw_cluster_fetch_cert "$_cw_serving_port" \
-      alpha.certwarden.test "$_cw_serving_pem" ||
-      [ ! -s "$_cw_serving_pem" ]; then
+    if ! _cw_serving_fp=$(cw_cluster_serving_fingerprint \
+      "$_cw_serving_port" alpha.certwarden.test "$_cw_serving_pem") ||
+      [ -z "$_cw_serving_fp" ]; then
       cw_fail "$_cw_serving_name stopped serving during the etcd fault"
       return 1
     fi
-    _cw_serving_fp=$(cw_fingerprint "$_cw_serving_pem") || return 1
     printf '%s\n' "$_cw_serving_fp" \
       > "$_cw_serving_dir/$_cw_serving_name.sha256"
     if [ "$_cw_serving_fp" != "$_cw_serving_expected" ]; then
@@ -381,13 +380,8 @@ cw_cluster_wait_new_fingerprint() {
     do
       _cw_new_fp_name=${_cw_new_fp_spec%%:*}
       _cw_new_fp_port=${_cw_new_fp_spec#*:}
-      _cw_new_fp_pem=$CW_E2E_TMP/wait-new-$_cw_new_fp_name.pem
-      _cw_new_fp_value=
-      if cw_cluster_fetch_cert "$_cw_new_fp_port" "$_cw_new_fp_sni" \
-        "$_cw_new_fp_pem" && [ -s "$_cw_new_fp_pem" ]; then
-        _cw_new_fp_value=$(cw_fingerprint "$_cw_new_fp_pem" \
-          2> /dev/null || true)
-      fi
+      _cw_new_fp_value=$(cw_scenario_serving_fingerprint \
+        "$_cw_new_fp_port" "$_cw_new_fp_sni")
       if [ -z "$_cw_new_fp_value" ] ||
         [ "$_cw_new_fp_value" = "$_cw_new_fp_old" ]; then
         _cw_new_fp_ok=0
@@ -474,11 +468,10 @@ cw_scenario_ensure_baseline() {
 }
 
 cw_scenario_baseline_fingerprint() {
-  _cw_baseline_fp_pem=$CW_E2E_TMP/baseline-fingerprint.pem
-  cw_cluster_fetch_cert "$CW_E2E_APISIX1_SSL_PORT" \
-    alpha.certwarden.test "$_cw_baseline_fp_pem" || return 1
-  [ -s "$_cw_baseline_fp_pem" ] || return 1
-  cw_fingerprint "$_cw_baseline_fp_pem"
+  _cw_baseline_fp=$(cw_scenario_serving_fingerprint \
+    "$CW_E2E_APISIX1_SSL_PORT" alpha.certwarden.test)
+  [ -n "$_cw_baseline_fp" ] || return 1
+  printf '%s\n' "$_cw_baseline_fp"
 }
 
 # PR-safe: one etcd member down leaves quorum 2. A write-required Cycle must

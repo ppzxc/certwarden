@@ -159,9 +159,12 @@ those external prerequisites.
 - `features/`, `cycles/`, `certificates/`, `issued/`, `locks/`, `apisix/`,
   `etcd/`, `doctor/`, `persistence/`, `up/`, and `down/` hold the observations
   listed in each feature document.
-- `security/private-key-scan.txt` must say `private key scan: clean`. Admin
-  responses are reduced to metadata; private-key blocks are redacted or the
-  containing file is removed.
+- `security/private-key-scan.txt` must say `private key scan: clean`. A
+  `private key scan: removed` result is a failure, not a warning: the
+  offending file is removed, a run-level security rc stays non-zero, the
+  manifest records `security.private_key_scan_rc`, and coverage marks the
+  affected tier failed. Admin responses are reduced to metadata; private-key
+  blocks are redacted or the containing file is removed.
 - `manifest.json` records the run, command result, Cycle results, doctor
   result, and hashes of the retained evidence.
 - A successful `down/result.json` proves cleanup ran. The continued presence

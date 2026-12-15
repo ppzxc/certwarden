@@ -25,7 +25,7 @@ write_feature() {
       started_at: "2026-01-01T00:00:00Z",
       finished_at: "2026-01-01T00:01:00Z",
       duration_seconds: 12, timeout_seconds: 180}' \
-    > "$_run/features/$_name.json"
+    >"$_run/features/$_name.json"
 }
 
 write_scenario_result() {
@@ -37,7 +37,7 @@ write_scenario_result() {
     --argjson duration "${4:-12}" --argjson timeout "${5:-180}" \
     '{name: $name, result: $result, duration_seconds: $duration,
       timeout_seconds: $timeout}' \
-    > "$_run/scenarios/$_name/result.json"
+    >"$_run/scenarios/$_name/result.json"
 }
 
 @test "coverage marks executed PR and nightly scenarios and leaves the rest unverified" {
@@ -47,7 +47,7 @@ write_scenario_result() {
   write_scenario_result "$CLUSTER_RUN" sigterm-active-cycle success 20 180
   write_feature "$CLUSTER_RUN" cluster-restart-process success
   write_feature "$SINGLE_RUN" issuance success
-  printf 'success\n' > "$BATS_TEST_TMPDIR/bats-result"
+  printf 'success\n' >"$BATS_TEST_TMPDIR/bats-result"
 
   run sh "$COVERAGE" \
     --evidence-root "$EVIDENCE" \
@@ -103,7 +103,7 @@ write_scenario_result() {
   write_feature "$CLUSTER_RUN" keep success
   mkdir -p "$CLUSTER_RUN/scenarios/keep"
   jq -n '{name: "keep", rc: 0}' \
-    > "$CLUSTER_RUN/scenarios/keep/result.json"
+    >"$CLUSTER_RUN/scenarios/keep/result.json"
 
   run sh "$COVERAGE" \
     --evidence-root "$EVIDENCE" \
@@ -127,10 +127,10 @@ write_scenario_result() {
     "single-host-cluster-simulation": {
       contention: ["tests/e2e_cluster_scenarios.bats"]
     }
-  }}' > "$BATS_TEST_TMPDIR/bats-map.json"
+  }}' >"$BATS_TEST_TMPDIR/bats-map.json"
   write_feature "$CLUSTER_RUN" contention success
   write_feature "$CLUSTER_RUN" keep success
-  printf 'success\n' > "$BATS_TEST_TMPDIR/bats-result"
+  printf 'success\n' >"$BATS_TEST_TMPDIR/bats-result"
 
   run sh "$COVERAGE" \
     --evidence-root "$EVIDENCE" \
@@ -177,6 +177,36 @@ write_scenario_result() {
   run jq -e 'all(.scenarios[]; (.bats | length) > 0)' \
     "$OUT/coverage.json"
   [ "$status" -eq 0 ]
+}
+
+@test "coverage fails when a run reports private-key removal" {
+  write_feature "$CLUSTER_RUN" contention success
+  write_feature "$SINGLE_RUN" issuance success
+  jq -n '{result: "failure", security: {
+    private_key_scan_rc: 1,
+    private_key_scan: "private key scan: removed"
+  }}' >"$CLUSTER_RUN/manifest.json"
+  printf 'success\n' >"$BATS_TEST_TMPDIR/bats-result"
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --cluster-run "$CLUSTER_RUN" \
+    --single-run "$SINGLE_RUN" \
+    --bats-result "$BATS_TEST_TMPDIR/bats-result" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .security.single_host_cluster_simulation.private_key_scan_rc == 1
+    and .security.single_host_cluster_simulation.private_key_scan
+      == "private key scan: removed"
+    and .tiers.single_host_cluster_simulation.result == "failed"
+    and .tiers.single_node.result != "failed"
+    and .pr.result == "failed"
+    and .nightly.result == "failed"
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+  grep -q 'Private-key scans:.*removed' "$OUT/coverage.md"
 }
 
 @test "coverage reports an executed failure as failed, never passed" {
@@ -257,7 +287,7 @@ write_scenario_result() {
   write_feature "$CLUSTER_RUN" contention success
   mkdir -p "$CLUSTER_RUN/scenarios/contention"
   printf '{"leader":"a","nodes":[]}\n' \
-    > "$CLUSTER_RUN/scenarios/contention/result.json"
+    >"$CLUSTER_RUN/scenarios/contention/result.json"
 
   run sh "$COVERAGE" \
     --evidence-root "$EVIDENCE" \

@@ -20,7 +20,7 @@ setup() {
   export CW_E2E_RUN_ID CW_E2E_PROJECT CW_E2E_TMP
   mkdir -p "$CW_E2E_RUN_DIR" "$CW_E2E_TMP" "$BATS_TEST_TMPDIR/bin"
 
-  cat > "$BATS_TEST_TMPDIR/bin/docker" << 'EOF'
+  cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$DOCKER_STUB_LOG"
 exit 0
@@ -28,7 +28,7 @@ EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/docker"
   DOCKER_STUB_LOG=$BATS_TEST_TMPDIR/docker.log
   export DOCKER_STUB_LOG
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   export PATH
 
@@ -71,7 +71,7 @@ write_snapshot() {
       },
       volumes: ["etcd1-data", "etcd2-data", "etcd3-data"],
       lock_clear: true
-    }' > "$_snapshot_path"
+    }' >"$_snapshot_path"
 }
 
 @test "restart matrix metadata covers five distinct cluster scenarios" {
@@ -137,8 +137,8 @@ write_snapshot() {
   run "$CERTWARDEN_ROOT/tests/e2e/cluster/run.sh" help
   [ "$status" -eq 0 ]
   case $output in
-    *restart-matrix*) ;;
-    *) return 1 ;;
+  *restart-matrix*) ;;
+  *) return 1 ;;
   esac
   grep -q 'restart-matrix) cw_cmd_restart_matrix' \
     "$CERTWARDEN_ROOT/tests/e2e/cluster/run.sh"
@@ -147,8 +147,8 @@ write_snapshot() {
 }
 
 @test "PR all does not run the nightly restart matrix" {
-  : > "$BATS_TEST_TMPDIR/drive-calls"
-  cw_drive_one() { printf '%s\n' "$1" >> "$BATS_TEST_TMPDIR/drive-calls"; }
+  : >"$BATS_TEST_TMPDIR/drive-calls"
+  cw_drive_one() { printf '%s\n' "$1" >>"$BATS_TEST_TMPDIR/drive-calls"; }
   cw_feature_cluster_contention() { return 0; }
   cw_feature_cluster_keep() { return 0; }
   cw_feature_cluster_contexts() { return 0; }
@@ -156,7 +156,7 @@ write_snapshot() {
   cw_feature_cluster_propagation() { return 0; }
   cw_scenario_etcd_one_member_down() { return 0; }
 
-  run cw_feature_all
+  run cw_cluster_feature_all
 
   [ "$status" -eq 0 ]
   ! grep -q 'restart-matrix' "$BATS_TEST_TMPDIR/drive-calls"

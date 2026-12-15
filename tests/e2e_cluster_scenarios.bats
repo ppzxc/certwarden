@@ -137,6 +137,31 @@ EOF
   printf '%s\n' "$output" | grep -qx 'post-apisix-pre-lock-release'
 }
 
+@test "scenario loader uses an allowlist and never sources entry scripts" {
+  mkdir -p "$BATS_TEST_TMPDIR/cluster/scenarios"
+  cat > "$BATS_TEST_TMPDIR/cluster/scenarios/entry.sh" << 'EOF'
+#!/bin/sh
+: > "$BATS_TEST_TMPDIR/entry-was-sourced"
+EOF
+  CW_E2E_CLUSTER_DIR=$BATS_TEST_TMPDIR/cluster
+  export CW_E2E_CLUSTER_DIR
+
+  run cw_cluster_load_scenarios
+  [ "$status" -eq 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/entry-was-sourced" ]
+}
+
+@test "base and cluster harnesses do not redefine the same functions" {
+  duplicates=$({
+    cat "$CERTWARDEN_ROOT/tests/e2e/harness.sh" \
+      "$CERTWARDEN_ROOT/tests/e2e/lib"/*.sh \
+      "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh" \
+      "$CERTWARDEN_ROOT/tests/e2e/cluster/lib"/*.sh \
+      "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios"/*.sh
+  } | grep -oE '^[a-zA-Z_][a-zA-Z0-9_]*\(\)' | tr -d '()' | sort | uniq -d)
+  [ -z "$duplicates" ]
+}
+
 @test "nightly selection excludes manual scenarios unless explicitly enabled" {
   grep -q 'cw_cmd_scenario nightly || _cw_nightly_rc=$?' \
     "$CERTWARDEN_ROOT/tests/e2e/cluster/harness.sh"

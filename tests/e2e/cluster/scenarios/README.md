@@ -96,7 +96,10 @@ Under the run's evidence directory:
 
 Issued-copy private keys and Admin SSL private keys are never written: only
 lengths and SHA-256 digests are stored. `cw_scrub_evidence` removes any file
-containing a private-key block before the manifest is written.
+containing a private-key block before the manifest is written. If that
+happens, the scan reports `removed`, the run-level security rc stays non-zero,
+and the manifest and coverage report fail; a later clean scan does not clear
+the failure.
 
 ## Tests
 
@@ -184,10 +187,11 @@ write count proves the failed Cycle wrote nothing. The recovery Cycle must
 then renew, converge all three APISIXes, and clear the lock.
 ## Restart matrix (#23)
 
-`restart-matrix.sh` is the shared implementation module for the #23 cluster
-restart matrix. It is sourced by `cluster/harness.sh`; the per-scenario
-`*.tier.json` files name it with `script: restart-matrix.sh` because the
-scenarios are `drive` entrypoints, not standalone `scenario` scripts.
+`restart-matrix.sh` holds the #23 cluster restart entry wrappers, with the
+shared implementation in `restart-helpers.sh` and `restart-bodies.sh`. All
+three are explicit modules sourced by `cluster/harness.sh`; the per-scenario
+`*.tier.json` files name `script: restart-matrix.sh` because the scenarios are
+`drive` entrypoints, not standalone `scenario` scripts.
 
 | Scenario | Entry point | Lifecycle distinction |
 | --- | --- | --- |

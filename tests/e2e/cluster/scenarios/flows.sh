@@ -10,7 +10,7 @@ cw_scenario_assert_all_ssl_fp() {
     "$CW_E2E_APISIX2_ADMIN_PORT" \
     "$CW_E2E_APISIX3_ADMIN_PORT"
   do
-    _cw_sc_all_fp_actual=$(cw_scenario_ssl_fingerprint \
+    _cw_sc_all_fp_actual=$(cw_scenario_ssl_resource_fingerprint \
       "$_cw_sc_all_fp_port" "$_cw_sc_all_fp_id") || return 1
     if [ "$_cw_sc_all_fp_actual" != "$_cw_sc_all_fp_expected" ]; then
       cw_fail "SSL resource $_cw_sc_all_fp_id on Admin port $_cw_sc_all_fp_port serves $_cw_sc_all_fp_actual, expected $_cw_sc_all_fp_expected"
@@ -229,7 +229,7 @@ cw_scenario_pre_issued_failure() {
     "$_cw_sc_pre_domain" "$_cw_sc_pre_id" "$_cw_sc_pre_domain" || return 1
   cw_scenario20_snapshot_issued "$_cw_sc_pre_scenario" \
     "$_cw_sc_pre_id" before || return 1
-  _cw_sc_pre_fp_before=$(cw_scenario_ssl_fingerprint \
+  _cw_sc_pre_fp_before=$(cw_scenario_ssl_resource_fingerprint \
     "$CW_E2E_APISIX1_ADMIN_PORT" "$_cw_sc_pre_id") || return 1
   [ -n "$_cw_sc_pre_fp_before" ] || return 1
 
@@ -252,7 +252,7 @@ cw_scenario_pre_issued_failure() {
     "$(cw_scenario_dir "$_cw_sc_pre_scenario")/issued-before.json" \
     "$(cw_scenario_dir "$_cw_sc_pre_scenario")/issued-after.json" ||
     return 1
-  _cw_sc_pre_fp_after=$(cw_scenario_ssl_fingerprint \
+  _cw_sc_pre_fp_after=$(cw_scenario_ssl_resource_fingerprint \
     "$CW_E2E_APISIX1_ADMIN_PORT" "$_cw_sc_pre_id") || return 1
   [ "$_cw_sc_pre_fp_after" = "$_cw_sc_pre_fp_before" ] || {
     cw_fail "SSL resource changed after pre-issued-copy failure"
@@ -346,7 +346,7 @@ cw_scenario_post_apisix_pre_lock_release() {
   cw_scenario_assert_converged_id s20-post \
     "$_cw_sc_post_domain" "$_cw_sc_post_id" "$_cw_sc_post_domain" ||
     return 1
-  _cw_sc_post_fp_after=$(cw_scenario_ssl_fingerprint \
+  _cw_sc_post_fp_after=$(cw_scenario_ssl_resource_fingerprint \
     "$CW_E2E_APISIX1_ADMIN_PORT" "$_cw_sc_post_id") || return 1
   [ "$_cw_sc_post_fp_after" = "$_cw_sc_post_written_fp" ] || {
     cw_fail "recovery Cycle replaced the APISIX Certificate"

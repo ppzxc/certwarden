@@ -19,7 +19,7 @@ setup() {
   mkdir -p "$CW_E2E_RUN_DIR/cycles" "$CW_E2E_TMP" \
     "$BATS_TEST_TMPDIR/bin"
 
-  cat > "$BATS_TEST_TMPDIR/bin/docker" << 'EOF'
+  cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$DOCKER_STUB_LOG"
 exit 0
@@ -27,7 +27,7 @@ EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/docker"
   DOCKER_STUB_LOG=$BATS_TEST_TMPDIR/docker.log
   export DOCKER_STUB_LOG
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   export PATH
 
@@ -53,14 +53,14 @@ EOF
 }
 
 @test "PR all runs the one-member check but not quorum loss or rolling" {
-  : > "$BATS_TEST_TMPDIR/drive-calls"
-  cw_drive_one() { printf '%s\n' "$1" >> "$BATS_TEST_TMPDIR/drive-calls"; }
+  : >"$BATS_TEST_TMPDIR/drive-calls"
+  cw_drive_one() { printf '%s\n' "$1" >>"$BATS_TEST_TMPDIR/drive-calls"; }
   cw_feature_cluster_issuance() { return 0; }
   cw_feature_cluster_contexts() { return 0; }
   cw_feature_cluster_propagation() { return 0; }
   cw_scenario_etcd_one_member_down() { return 0; }
 
-  run cw_feature_all
+  run cw_cluster_feature_all
 
   [ "$status" -eq 0 ]
   grep -qx 'etcd-one-member-down' "$BATS_TEST_TMPDIR/drive-calls"
@@ -87,8 +87,8 @@ EOF
 
   cw_scenario_etcdctl_member() {
     case $1 in
-      etcd1) printf '%s' '[{"Status":{"leader":7}}]' ;;
-      *) printf '%s' '[{"Status":{"leader":8}}]' ;;
+    etcd1) printf '%s' '[{"Status":{"leader":7}}]' ;;
+    *) printf '%s' '[{"Status":{"leader":8}}]' ;;
     esac
   }
   run cw_cluster_assert_quorum 2
@@ -123,15 +123,15 @@ EOF
 
 @test "quorum-loss Cycle log rejects ACME and renew markers" {
   log=$BATS_TEST_TMPDIR/cycle.log
-  printf 'e2e: lock acquisition failed\n' > "$log"
+  printf 'e2e: lock acquisition failed\n' >"$log"
   run cw_scenario_assert_no_acme_write "$log"
   [ "$status" -eq 0 ]
 
-  printf 'Cert success\n' > "$log"
+  printf 'Cert success\n' >"$log"
   run cw_scenario_assert_no_acme_write "$log"
   [ "$status" -ne 0 ]
 
-  printf 'dns_challtestsrv\n' > "$log"
+  printf 'dns_challtestsrv\n' >"$log"
   run cw_scenario_assert_no_acme_write "$log"
   [ "$status" -ne 0 ]
 }
@@ -148,7 +148,7 @@ EOF
     'Installing key to: /tmp/key.pem' \
     'Installing full chain to: /tmp/fullchain.pem'
   do
-    printf '%s\n' "$marker" > "$log"
+    printf '%s\n' "$marker" >"$log"
     run cw_scenario_assert_no_acme_write "$log"
     [ "$status" -ne 0 ] || return 1
   done
@@ -156,18 +156,18 @@ EOF
 
 @test "write-required Cycle log must show ACME success" {
   log=$BATS_TEST_TMPDIR/cycle.log
-  printf 'Cert success\n' > "$log"
+  printf 'Cert success\n' >"$log"
   run cw_scenario_assert_write_required "$log"
   [ "$status" -eq 0 ]
 
-  printf 'lock acquisition failed\n' > "$log"
+  printf 'lock acquisition failed\n' >"$log"
   run cw_scenario_assert_write_required "$log"
   [ "$status" -ne 0 ]
 }
 
 @test "new serving fingerprint waits for all APISIXes to change" {
   cw_cluster_fetch_cert() {
-    printf 'new-fingerprint\n' > "$3"
+    printf 'new-fingerprint\n' >"$3"
   }
   cw_fingerprint() { cat "$1"; }
 
@@ -214,21 +214,21 @@ EOF
 @test "Admin write evidence counts only mutating APISIX requests" {
   cw_compose() {
     case "$*" in
-      "logs --no-color apisix1")
-        printf '%s\n' \
-          'apisix1-1 | 127.0.0.1 "GET /apisix/admin/ssls/1 HTTP/1.1" 200' \
-          'apisix1-1 | 127.0.0.1 "PUT /apisix/admin/ssls/1 HTTP/1.1" 200' \
-          'apisix1-1 | 2026/12/14 [warn] request: "PUT /apisix/admin/ssls/1 HTTP/1.1" failed'
-        ;;
-      "logs --no-color apisix2")
-        printf '%s\n' \
-          'apisix2-1 | 127.0.0.1 "DELETE /apisix/admin/ssls/1 HTTP/1.1" 200' \
-          'apisix2-1 | 127.0.0.1 "PATCH /apisix/admin/ssls/1 HTTP/1.1" 200'
-        ;;
-      *)
-        printf '%s\n' \
-          'apisix3-1 | 127.0.0.1 "GET /apisix/admin/ssls/1 HTTP/1.1" 200'
-        ;;
+    "logs --no-color apisix1")
+      printf '%s\n' \
+        'apisix1-1 | 127.0.0.1 "GET /apisix/admin/ssls/1 HTTP/1.1" 200' \
+        'apisix1-1 | 127.0.0.1 "PUT /apisix/admin/ssls/1 HTTP/1.1" 200' \
+        'apisix1-1 | 2026/12/14 [warn] request: "PUT /apisix/admin/ssls/1 HTTP/1.1" failed'
+      ;;
+    "logs --no-color apisix2")
+      printf '%s\n' \
+        'apisix2-1 | 127.0.0.1 "DELETE /apisix/admin/ssls/1 HTTP/1.1" 200' \
+        'apisix2-1 | 127.0.0.1 "PATCH /apisix/admin/ssls/1 HTTP/1.1" 200'
+      ;;
+    *)
+      printf '%s\n' \
+        'apisix3-1 | 127.0.0.1 "GET /apisix/admin/ssls/1 HTTP/1.1" 200'
+      ;;
     esac
   }
 
@@ -254,7 +254,7 @@ EOF
     mkdir -p "$CW_E2E_RUN_DIR/scenarios/$label"
     for node in apisix1 apisix2 apisix3; do
       jq -n --arg node "$node" '{node: $node, writes: 2}' \
-        > "$CW_E2E_RUN_DIR/scenarios/$label/admin-writes-$node.json"
+        >"$CW_E2E_RUN_DIR/scenarios/$label/admin-writes-$node.json"
     done
   done
 
@@ -263,7 +263,7 @@ EOF
   [ "$status" -eq 0 ]
 
   jq -n '{node: "apisix2", writes: 3}' \
-    > "$CW_E2E_RUN_DIR/scenarios/quorum-loss-degraded/admin-writes-apisix2.json"
+    >"$CW_E2E_RUN_DIR/scenarios/quorum-loss-degraded/admin-writes-apisix2.json"
   run cw_scenario_assert_admin_writes_unchanged \
     quorum-loss-before quorum-loss-degraded
   [ "$status" -ne 0 ]
