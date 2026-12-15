@@ -542,6 +542,29 @@ EOF
   grep -Fx 'keep-test' "$BATS_TEST_TMPDIR/keep-cycle.args"
 }
 
+@test "drive registers domain expansion" {
+  cw_run_open() { return 0; }
+  cw_cmd_collect() { return 0; }
+  cw_manifest_write() { return 0; }
+  cw_drive_one() {
+    printf '%s %s\n' "$1" "$2" >>"$BATS_TEST_TMPDIR/dispatch.log"
+  }
+  CW_E2E_STARTED=1
+  export CW_E2E_STARTED
+  : >"$BATS_TEST_TMPDIR/dispatch.log"
+
+  run cw_cmd_drive domain-expansion
+
+  [ "$status" -eq 0 ]
+  grep -q '^domain-expansion cw_feature_domain_expansion$' \
+    "$BATS_TEST_TMPDIR/dispatch.log"
+}
+
+@test "single restart features renew after preserved-state checks" {
+  grep -q 'cw_renew_after_restart' \
+    "$CERTWARDEN_ROOT/tests/e2e/lib/features.sh"
+}
+
 @test "preserved state comparison accepts equal snapshots and rejects changes" {
   mkdir -p "$CW_E2E_RUN_DIR/persistence"
   cat >"$CW_E2E_RUN_DIR/persistence/before.json" <<'JSON'

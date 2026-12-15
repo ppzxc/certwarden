@@ -318,3 +318,51 @@ cw_scenario_restart_execute() {
     "$_cw_restart_exec_rc"
   return "$_cw_restart_exec_rc"
 }
+
+# After a preserved-state restart, force a DNS-01 renewal on one Node and
+# prove that the new Certificate converges to every APISIX endpoint.
+cw_scenario_restart_renew() {
+  _cw_restart_renew_name=$1
+  _cw_restart_renew_node=$2
+  _cw_restart_renew_old=$3
+  _cw_restart_renew_sni=alpha.certwarden.test
+  _cw_restart_renew_cycle="$_cw_restart_renew_name-renew-$_cw_restart_renew_node"
+  cw_cluster_cycle "$_cw_restart_renew_node" \
+    "$_cw_restart_renew_cycle" -e RENEW_THRESHOLD_DAYS=30 \
+    > /dev/null || return 1
+  _cw_restart_renew_log=$CW_E2E_RUN_DIR/cycles/$_cw_restart_renew_cycle.log
+  cw_assert_no_cloudflare "$_cw_restart_renew_log" > /dev/null || return 1
+  grep -q 'Cert success' "$_cw_restart_renew_log" || {
+    cw_fail "post-restart Cycle did not complete ACME renewal"
+    return 1
+  }
+  grep -Eq 'dns_challtestsrv|Adding TXT value' \
+    "$_cw_restart_renew_log" || {
+      cw_fail "post-restart renewal did not use DNS-01"
+      return 1
+    }
+  cw_scenario_wait_changed_ports \
+    "$_cw_restart_renew_name" post-restart-renewal \
+    "$_cw_restart_renew_sni" "$_cw_restart_renew_old" \
+    "$CW_E2E_APISIX1_SSL_PORT" \
+    "$CW_E2E_APISIX2_SSL_PORT" \
+    "$CW_E2E_APISIX3_SSL_PORT" > /dev/null || return 1
+  _cw_restart_renew_new=$(cw_scenario_converged_fingerprint \
+    "$_cw_restart_renew_sni" \
+    "$CW_E2E_APISIX1_SSL_PORT" \
+    "$CW_E2E_APISIX2_SSL_PORT" \
+    "$CW_E2E_APISIX3_SSL_PORT") || return 1
+  [ -n "$_cw_restart_renew_new" ] || return 1
+  [ "$_cw_restart_renew_new" != "$_cw_restart_renew_old" ] || {
+    cw_fail "post-restart renewal did not change the fingerprint"
+    return 1
+  }
+  cw_cluster_assert_issued_namespace > /dev/null || return 1
+  cw_assert_issued_copy 1 > /dev/null || return 1
+  cw_assert_lock_clear > /dev/null || return 1
+  cw_record_issued 1 > /dev/null || return 1
+  cw_record_lock > /dev/null || return 1
+  cw_cluster_record_etcd > /dev/null || true
+  cw_cluster_record_apisix_all > /dev/null || true
+  printf '%s\n' "$_cw_restart_renew_new"
+}

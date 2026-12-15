@@ -79,6 +79,17 @@ cw_cluster_admin_request_for() {
   )
 }
 
+cw_cluster_admin_delete_for() {
+  _cw_cluster_admin_delete_port=$1
+  _cw_cluster_admin_delete_key=$2
+  _cw_cluster_admin_delete_path=$3
+  curl --silent --show-error --max-time 5 --request DELETE \
+    --header "X-API-KEY: $_cw_cluster_admin_delete_key" \
+    --output /dev/null --write-out '%{http_code}' \
+    "http://127.0.0.1:$_cw_cluster_admin_delete_port$_cw_cluster_admin_delete_path" \
+    2> /dev/null || printf '000'
+}
+
 cw_cluster_ssl_update_time() {
   _cw_cluster_update_port=$1
   _cw_cluster_update_id=${2:-1}
@@ -373,6 +384,10 @@ cw_cluster_cmd_drive() {
       propagation | three-apisix-propagation)
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_feature_cluster_propagation || _cw_cluster_drive_rc=$?
+        ;;
+      domain-expansion | domain-change)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_cluster_domain_expansion || _cw_cluster_drive_rc=$?
         ;;
       apisix-failure | apisix-restart)
         cw_drive_one "$_cw_cluster_drive_feature" \

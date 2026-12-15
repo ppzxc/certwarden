@@ -6,7 +6,7 @@ journey as separate stages:
 ```sh
 sh tests/e2e/run.sh up                 # build and start this run's Compose project
 sh tests/e2e/run.sh doctor             # read-only build/ownership/port/auth/readiness
-sh tests/e2e/run.sh drive all          # first issuance, renewal, deploy-only recovery
+sh tests/e2e/run.sh drive all          # issuance, domain expansion, renewal, recovery, restarts
 sh tests/e2e/run.sh drive issuance     # one named feature, no implicit teardown
 sh tests/e2e/run.sh collect            # write evidence and the manifest
 sh tests/e2e/run.sh down               # remove only this run's Compose resources
@@ -16,7 +16,8 @@ sh tests/e2e/run.sh all                # up, doctor, drive all, collect, down
 `make test-e2e` still runs `all`. `drive` accepts `issuance`
 (`first-issuance`, `initial-issuance`), `renewal`, `recovery`
 (`deploy-recovery`), `keep`, `restart-process`, `recreate-preserve`,
-`reinit-volumes`, and `all`. It never tears the environment down.
+`reinit-volumes`, `domain-expansion`, and `all`. It never tears the
+environment down.
 
 The persistence scenarios prove different restart semantics:
 
@@ -26,17 +27,22 @@ The persistence scenarios prove different restart semantics:
   `recorded_at`, APISIX SSL `update_time`, and released lock are unchanged.
 - `restart-process` runs `docker compose restart` for etcd then APISIX. The
   container IDs must stay the same while the serving Certificate, issued copy,
-  and SSL resource survive; a keep Cycle must not reissue.
+  and SSL resource survive; a keep Cycle must not reissue, and a following
+  forced DNS-01 renewal must replace the fingerprint.
 - `recreate-preserve` runs `docker compose up -d --force-recreate` for etcd then
   APISIX. Container IDs must change while named volumes and all state survive;
-  a keep Cycle must not reissue.
+  a keep Cycle must not reissue, and a following forced DNS-01 renewal must
+  replace the fingerprint.
 - `reinit-volumes` runs `docker compose down -v`, verifies the old containers,
   volumes, SSL resource, and issued copy are gone, starts again, and proves the
   next Cycle is a fresh first issuance with a new fingerprint and issuance time.
+- `domain-expansion` starts with a one-name Domain set, then adds a second name
+  through forced DNS-01 renewal and proves one SSL resource carries both SNIs.
 
-`all` runs issuance, renewal, keep, process restart, volume-preserving recreate,
-volume-deleting reinitialization, and deploy-only recovery. The test etcd data
-lives on the named `etcd-data` volume so restarts preserve it.
+`all` runs issuance, domain expansion, renewal, keep, process restart,
+volume-preserving recreate, volume-deleting reinitialization, and deploy-only
+recovery. The test etcd data lives on the named `etcd-data` volume so restarts
+preserve it.
 
 ## Isolation
 

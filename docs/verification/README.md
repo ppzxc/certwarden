@@ -31,7 +31,7 @@ sh tests/e2e/run.sh collect
 sh tests/e2e/run.sh down
 ```
 
-`drive all` runs all seven registered single-Node features in dependency
+`drive all` runs all eight registered single-Node features in dependency
 order. To reproduce one feature, follow its document below, including any
 prerequisites, rather than relying on another run's state. `make test-e2e` is
 the one-shot `up`/`doctor`/`drive all`/`collect`/`down` equivalent. `make
@@ -50,6 +50,7 @@ cat "$(cat .e2e-evidence/current)/security/private-key-scan.txt"
 | Feature | Registered drive name | User-visible proof |
 | --- | --- | --- |
 | [First issuance](first-issuance.md) | `issuance` | Empty state becomes one Pebble-issued Certificate served for the whole Domain set. |
+| [Domain expansion](domain-expansion.md) | `domain-expansion` | A one-domain Certificate is replaced by a two-domain Certificate and one expanded SSL resource. |
 | [Renewal](renewal.md) | `renewal` | The next due Cycle replaces the serving Certificate and fingerprint. |
 | [Keep](keep.md) | `keep` | A non-due Cycle performs no ACME call and no SSL write. |
 | [Deploy-only recovery](deploy-only-recovery.md) | `recovery` | After an SSL write failure and CA/DNS outage, the next Cycle deploys the issued copy without ACME. |
@@ -59,14 +60,16 @@ cat "$(cat .e2e-evidence/current)/security/private-key-scan.txt"
 
 ## Cluster feature documents
 
-The cluster map covers first issuance/propagation, contention, renewal,
-deploy-only recovery, quorum, restart, and dependency failure. Every cluster
+The cluster map covers first issuance/propagation, domain expansion,
+contention, renewal, deploy-only recovery, quorum, restart, and dependency
+failure. Every cluster
 feature document has the same four H2 sections as the single-Node documents:
 하위 기능, 사용자 진입점, 하네스 구동법, 함정.
 
 | Feature | Registered entrypoint | User-visible proof |
 | --- | --- | --- |
 | [Cluster first issuance](cluster-issuance.md) | `drive issuance` | One Node issues one Domain set Certificate; one issued copy and one SSL resource appear; all three APISIXes serve it. |
+| [Cluster domain expansion](cluster-domain-expansion.md) | `drive domain-expansion` | A one-domain Certificate is replaced by a two-domain Certificate; one SSL resource and all three APISIX endpoints carry both SNIs. |
 | [Cluster contention](cluster-contention.md) | `drive contention` | Three Cycles start together, one leader writes, and the other Nodes keep/renew without duplicate writes. |
 | [Cluster renewal](cluster-renewal.md) | `drive all` / `drive renewal` | A third Node renews through DNS-01 and all APISIXes replace the old fingerprint. |
 | [Cluster deploy-only recovery](cluster-deploy-only-recovery.md) | `scenario cross-node-deploy-recovery` | A different Node deploys the shared issued copy without ACME after the writer is interrupted. |
@@ -116,6 +119,7 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | Feature | Bats: ACME-free branch/contract tests | Single Node: this skill and `tests/e2e` | Single-host cluster simulation: `tests/e2e/cluster` | Real 3-host | Cloudflare / Let's Encrypt staging |
 | --- | --- | --- | --- | --- | --- |
 | First issuance | Cycle/issuance branch and fake Admin contracts; no live ACME | Live `drive issuance`; Pebble, DNS-01, issued copy, real APISIX serving | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked on a production cluster deployment definition | Not proven; manual gate requiring Cloudflare and public DNS |
+| Domain expansion | SNI/domain-set apply contracts; no live ACME | Live `drive domain-expansion`; one-domain Certificate replaced by a two-domain Certificate and one expanded SSL resource | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Renewal | Expiry and Renewal threshold branches; no live ACME | Live `drive renewal` after issuance; serving fingerprint changes | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Keep | Non-due/no-write branches; no live ACME | Live `drive keep`; no ACME and no Admin write | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
 | Deploy-only recovery | Issued-copy-before-deploy and recovery branches; no live ACME | Live `drive recovery`; CA/DNS stopped, ACME unavailable, APISIX converges | Separate cluster tier; see `tests/e2e/cluster/README.md`; not this single-Node run | Not proven; blocked | Not proven; manual gate |
@@ -130,6 +134,7 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | Cluster feature | Bats: ACME-free branch/contract tests | Single Node | Single-host cluster simulation | Real 3-host | Cloudflare / Let's Encrypt staging |
 | --- | --- | --- | --- | --- | --- |
 | First issuance and propagation | Cluster harness contracts only; no live ACME | Not applicable | Live `drive issuance`; one Certificate/issued copy/SSL resource and three serving endpoints | Not proven; blocked | Not proven; manual gate |
+| Domain expansion | Domain-set/SNI contracts; no live ACME | Single-Node domain expansion is separate | Live `drive domain-expansion`; one SSL resource and all three APISIX endpoints carry both SNIs | Not proven; blocked | Not proven; manual gate |
 | Contention and role handoff | Concurrent launch/role/redaction contracts; no live ACME | Not applicable | Live `drive contention`, `drive keep`, `drive renewal`; one leader, non-leaders exit 0 | Not proven; blocked | Not proven; manual gate |
 | Renewal | Renewal/expiry contracts; no live ACME | Single-Node renewal is separate | Live `drive all`; DNS-01 renewal and all three APISIX fingerprints change | Not proven; blocked | Not proven; manual gate |
 | Deploy-only recovery | Issued-copy/fencing/Admin proxy contracts; no live ACME | Single-Node recovery is separate | Live `scenario cross-node-deploy-recovery`; different Node deploys without ACME | Not proven; blocked | Not proven; manual gate |
@@ -173,8 +178,8 @@ those external prerequisites.
 ## Nightly/manual coverage report
 
 The unified `.github/workflows/e2e-nightly.yml` runs Bats, single-Node E2E,
-the #18-#21 cluster failure matrix, and the #23 restart matrix on a schedule
-and on `workflow_dispatch`. Scheduled runs exclude the timing-sensitive
+the #18-#21 cluster failure matrix, the #23 restart matrix, and the #14
+follow-up domain-expansion scenario on a schedule and on `workflow_dispatch`. Scheduled runs exclude the timing-sensitive
 manual #20 scenario and leave it `unverified`; a manual dispatch with
 `tier=manual` includes it. The local `make test-e2e-cluster-nightly` wrapper
 includes it by default unless `CW_E2E_NIGHTLY_INCLUDE_MANUAL=0` is set. Every

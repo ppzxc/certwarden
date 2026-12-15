@@ -204,6 +204,8 @@ cw_feature_restart_process() {
     .etcd_container)
   _cw_process_before_apisix=$(cw_snapshot_field "$_cw_process_before" \
     .apisix_container)
+  _cw_process_before_fp=$(cw_snapshot_field "$_cw_process_before" \
+    .serving_sha256)
   _cw_process_before_volumes=$(cw_project_volumes)
   _cw_process_log=$CW_E2E_RUN_DIR/persistence/process-restart.log
   : > "$_cw_process_log"
@@ -253,11 +255,18 @@ cw_feature_restart_process() {
   _cw_process_keep_rc=0
   cw_run_keep_check keep-after-process-restart "$_cw_process_after" ||
     _cw_process_keep_rc=$?
+  _cw_process_renew_rc=0
+  _cw_process_renew_fp=
+  _cw_process_renew_fp=$(cw_renew_after_restart \
+    renew-after-process-restart "$_cw_process_before_fp") ||
+    _cw_process_renew_rc=$?
   _cw_process_result=failure
   if [ "$_cw_process_ids_same" = true ] &&
     [ "$_cw_process_volumes_same" = true ] &&
     [ "$_cw_process_preserved" = true ] &&
-    [ "$_cw_process_keep_rc" -eq 0 ]; then
+    [ "$_cw_process_keep_rc" -eq 0 ] &&
+    [ "$_cw_process_renew_rc" -eq 0 ] &&
+    [ -n "$_cw_process_renew_fp" ]; then
     _cw_process_result=success
   fi
   jq -n \
@@ -267,6 +276,8 @@ cw_feature_restart_process() {
     --argjson volumes_preserved "$_cw_process_volumes_same" \
     --argjson state_preserved "$_cw_process_preserved" \
     --argjson keep_cycle_rc "$_cw_process_keep_rc" \
+    --argjson renewal_rc "$_cw_process_renew_rc" \
+    --arg renewed_fingerprint "$_cw_process_renew_fp" \
     '{
       name: "restart-process",
       result: $result,
@@ -274,7 +285,9 @@ cw_feature_restart_process() {
       container_ids_unchanged: $container_ids_unchanged,
       volumes_preserved: $volumes_preserved,
       state_preserved: $state_preserved,
-      keep_cycle_rc: $keep_cycle_rc
+      keep_cycle_rc: $keep_cycle_rc,
+      renewal_rc: $renewal_rc,
+      renewed_fingerprint: $renewed_fingerprint
     }' > "$CW_E2E_RUN_DIR/persistence/restart-process-result.json"
   [ "$_cw_process_result" = success ]
 }
@@ -287,6 +300,8 @@ cw_feature_recreate_preserve() {
     .etcd_container)
   _cw_recreate_before_apisix=$(cw_snapshot_field \
     "$_cw_recreate_before" .apisix_container)
+  _cw_recreate_before_fp=$(cw_snapshot_field \
+    "$_cw_recreate_before" .serving_sha256)
   _cw_recreate_before_volumes=$(cw_project_volumes)
   _cw_recreate_log=$CW_E2E_RUN_DIR/persistence/recreate-preserve.log
   : > "$_cw_recreate_log"
@@ -339,11 +354,18 @@ cw_feature_recreate_preserve() {
   _cw_recreate_keep_rc=0
   cw_run_keep_check keep-after-recreate-preserve \
     "$_cw_recreate_after" || _cw_recreate_keep_rc=$?
+  _cw_recreate_renew_rc=0
+  _cw_recreate_renew_fp=
+  _cw_recreate_renew_fp=$(cw_renew_after_restart \
+    renew-after-recreate-preserve "$_cw_recreate_before_fp") ||
+    _cw_recreate_renew_rc=$?
   _cw_recreate_result=failure
   if [ "$_cw_recreate_ids_changed" = true ] &&
     [ "$_cw_recreate_volumes_same" = true ] &&
     [ "$_cw_recreate_preserved" = true ] &&
-    [ "$_cw_recreate_keep_rc" -eq 0 ]; then
+    [ "$_cw_recreate_keep_rc" -eq 0 ] &&
+    [ "$_cw_recreate_renew_rc" -eq 0 ] &&
+    [ -n "$_cw_recreate_renew_fp" ]; then
     _cw_recreate_result=success
   fi
   jq -n \
@@ -353,6 +375,8 @@ cw_feature_recreate_preserve() {
     --argjson volumes_preserved "$_cw_recreate_volumes_same" \
     --argjson state_preserved "$_cw_recreate_preserved" \
     --argjson keep_cycle_rc "$_cw_recreate_keep_rc" \
+    --argjson renewal_rc "$_cw_recreate_renew_rc" \
+    --arg renewed_fingerprint "$_cw_recreate_renew_fp" \
     '{
       name: "recreate-preserve",
       result: $result,
@@ -360,7 +384,9 @@ cw_feature_recreate_preserve() {
       container_ids_changed: $container_ids_changed,
       volumes_preserved: $volumes_preserved,
       state_preserved: $state_preserved,
-      keep_cycle_rc: $keep_cycle_rc
+      keep_cycle_rc: $keep_cycle_rc,
+      renewal_rc: $renewal_rc,
+      renewed_fingerprint: $renewed_fingerprint
     }' > "$CW_E2E_RUN_DIR/persistence/recreate-preserve-result.json"
   [ "$_cw_recreate_result" = success ]
 }
@@ -495,8 +521,187 @@ cw_drive_one() {
   return "$_cw_drive_one_rc"
 }
 
+cw_renew_after_restart() {
+  _cw_renew_after_name=$1
+  _cw_renew_after_old=$2
+  _cw_renew_after_sni=${3:-alpha.certwarden.test}
+  _cw_renew_after_log=$CW_E2E_RUN_DIR/cycles/$_cw_renew_after_name.log
+  cw_run_cycle "$_cw_renew_after_name" -e RENEW_THRESHOLD_DAYS=30 \
+    > /dev/null || return 1
+  cw_assert_no_cloudflare "$_cw_renew_after_log" > /dev/null || return 1
+  grep -q 'Cert success' "$_cw_renew_after_log" || {
+    cw_fail "post-restart Cycle did not complete ACME renewal"
+    return 1
+  }
+  _cw_renew_after_i=0
+  while :; do
+    if cw_fetch_cert "$_cw_renew_after_sni" \
+      "$CW_E2E_TMP/$_cw_renew_after_name.pem" > /dev/null 2>&1 &&
+      [ -s "$CW_E2E_TMP/$_cw_renew_after_name.pem" ] &&
+      _cw_renew_after_new=$(cw_fingerprint \
+        "$CW_E2E_TMP/$_cw_renew_after_name.pem") &&
+      [ -n "$_cw_renew_after_new" ] &&
+      [ "$_cw_renew_after_new" != "$_cw_renew_after_old" ]; then
+      break
+    fi
+    _cw_renew_after_i=$((_cw_renew_after_i + 1))
+    if [ "$_cw_renew_after_i" -gt 60 ]; then
+      cw_fail "post-restart Cycle did not replace the serving Certificate"
+      return 1
+    fi
+    sleep 1
+  done
+  cw_assert_domains "$CW_E2E_TMP/$_cw_renew_after_name.pem" \
+    alpha.certwarden.test beta.certwarden.test > /dev/null || return 1
+  cw_assert_issued_copy 1 > /dev/null || return 1
+  cw_assert_lock_clear > /dev/null || return 1
+  cw_record_cert "$_cw_renew_after_name" \
+    "$CW_E2E_TMP/$_cw_renew_after_name.pem" > /dev/null || return 1
+  cw_record_issued 1 > /dev/null || return 1
+  cw_record_lock > /dev/null || return 1
+  printf '%s\n' "$_cw_renew_after_new"
+}
+
+cw_domain_state_empty() {
+  _cw_domain_empty_json=$(cw_admin_request \
+    "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls) || return 1
+  printf '%s' "$_cw_domain_empty_json" | jq -e '
+    ((.list // []) | length) == 0
+  ' > /dev/null || return 1
+  _cw_domain_empty_keys=$(cw_etcdctl get --prefix /certwarden/issued \
+    --keys-only 2> /dev/null | sed '/^$/d') || return 1
+  [ -z "$_cw_domain_empty_keys" ] || return 1
+  cw_assert_lock_clear
+}
+
+cw_domain_state_reset() {
+  _cw_domain_reset_json=$(cw_admin_request \
+    "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls) || return 1
+  for _cw_domain_reset_id in $(printf '%s' "$_cw_domain_reset_json" |
+    jq -r '.list[]? | (.value.id // .id // empty)'); do
+    [ -n "$_cw_domain_reset_id" ] || continue
+    curl --silent --show-error --max-time 5 --request DELETE \
+      --header "X-API-KEY: $CW_E2E_ADMIN_KEY" \
+      --output /dev/null \
+      "$(cw_admin_url "/apisix/admin/ssls/$_cw_domain_reset_id")" \
+      2> /dev/null || true
+  done
+  for _cw_domain_reset_key in $(cw_etcdctl get --prefix \
+    /certwarden/issued --keys-only 2> /dev/null || true); do
+    [ -n "$_cw_domain_reset_key" ] || continue
+    cw_etcdctl del "$_cw_domain_reset_key" > /dev/null 2>&1 || true
+  done
+  cw_wait_for "domain state reset" cw_domain_state_empty
+}
+
+cw_feature_domain_expansion() {
+  _cw_domain_started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  _cw_domain_started_epoch=$(date +%s)
+  _cw_domain_timeout=${CW_E2E_FEATURE_TIMEOUT_SECONDS:-300}
+  cw_domain_state_reset || return 1
+
+  cw_run_cycle domain-initial \
+    -e DOMAINS=alpha.certwarden.test \
+    -e APISIX_SNIS=alpha.certwarden.test || return 1
+  cw_assert_no_cloudflare \
+    "$CW_E2E_RUN_DIR/cycles/domain-initial.log" || return 1
+  cw_wait_cert alpha.certwarden.test \
+    "$CW_E2E_TMP/domain-initial.pem" || return 1
+  cw_assert_domains "$CW_E2E_TMP/domain-initial.pem" \
+    alpha.certwarden.test || return 1
+  if openssl x509 -in "$CW_E2E_TMP/domain-initial.pem" -noout \
+    -checkhost beta.certwarden.test > /dev/null 2>&1; then
+    cw_fail "initial one-domain Certificate unexpectedly covers beta"
+    return 1
+  fi
+  _cw_domain_before_fp=$(cw_fingerprint \
+    "$CW_E2E_TMP/domain-initial.pem") || return 1
+  _cw_domain_initial_ssl=$(cw_admin_request \
+    "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls/1) || return 1
+  printf '%s' "$_cw_domain_initial_ssl" | jq -e '
+    .value.snis == ["alpha.certwarden.test"]
+  ' > /dev/null || {
+    cw_fail "initial SSL resource does not contain only alpha"
+    return 1
+  }
+  cw_assert_issued_copy 1 || return 1
+  cw_assert_lock_clear || return 1
+
+  cw_run_cycle domain-expand \
+    -e DOMAINS=alpha.certwarden.test,beta.certwarden.test \
+    -e APISIX_SNIS=alpha.certwarden.test,beta.certwarden.test \
+    -e RENEW_THRESHOLD_DAYS=30 || return 1
+  _cw_domain_expand_log=$CW_E2E_RUN_DIR/cycles/domain-expand.log
+  cw_assert_no_cloudflare "$_cw_domain_expand_log" || return 1
+  grep -q 'Cert success' "$_cw_domain_expand_log" || {
+    cw_fail "domain expansion did not complete ACME issuance"
+    return 1
+  }
+  _cw_domain_i=0
+  while :; do
+    if cw_fetch_cert alpha.certwarden.test \
+      "$CW_E2E_TMP/domain-expanded.pem" &&
+      [ -s "$CW_E2E_TMP/domain-expanded.pem" ] &&
+      _cw_domain_after_fp=$(cw_fingerprint \
+        "$CW_E2E_TMP/domain-expanded.pem") &&
+      [ -n "$_cw_domain_after_fp" ] &&
+      [ "$_cw_domain_after_fp" != "$_cw_domain_before_fp" ]; then
+      break
+    fi
+    _cw_domain_i=$((_cw_domain_i + 1))
+    if [ "$_cw_domain_i" -gt 60 ]; then
+      cw_fail "domain expansion did not replace the serving Certificate"
+      return 1
+    fi
+    sleep 1
+  done
+  cw_assert_domains "$CW_E2E_TMP/domain-expanded.pem" \
+    alpha.certwarden.test beta.certwarden.test || return 1
+  _cw_domain_expanded_ssl=$(cw_admin_request \
+    "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls/1) || return 1
+  printf '%s' "$_cw_domain_expanded_ssl" | jq -e '
+    .value.snis == ["alpha.certwarden.test", "beta.certwarden.test"]
+  ' > /dev/null || {
+    cw_fail "expanded SSL resource does not contain both domains"
+    return 1
+  }
+  _cw_domain_ssl_count=$(cw_admin_request \
+    "$CW_E2E_ADMIN_KEY" /apisix/admin/ssls) || return 1
+  printf '%s' "$_cw_domain_ssl_count" | jq -e '
+    ((.list // []) | length) == 1
+    and (((.list[0].value.id // .list[0].id) // "") == "1")
+  ' > /dev/null || {
+    cw_fail "domain expansion left more than one SSL resource"
+    return 1
+  }
+  cw_assert_issued_copy 1 || return 1
+  cw_assert_lock_clear || return 1
+  cw_record_cert domain-expanded \
+    "$CW_E2E_TMP/domain-expanded.pem" || return 1
+  cw_record_issued 1 || return 1
+  cw_record_lock
+  mkdir -p "$CW_E2E_RUN_DIR/scenarios/domain-expansion"
+  jq -n \
+    --arg before "$_cw_domain_before_fp" \
+    --arg after "$_cw_domain_after_fp" \
+    --arg started_at "$_cw_domain_started_at" \
+    --arg finished_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --argjson duration_seconds \
+    "$(($(date +%s) - _cw_domain_started_epoch))" \
+    --argjson timeout_seconds "$_cw_domain_timeout" \
+    '{name: "domain-expansion", result: "success", rc: 0,
+      before_domains: ["alpha.certwarden.test"],
+      after_domains: ["alpha.certwarden.test", "beta.certwarden.test"],
+      before_sha256: $before, after_sha256: $after,
+      acme: true, dns01: true, started_at: $started_at,
+      finished_at: $finished_at, duration_seconds: $duration_seconds,
+      timeout_seconds: $timeout_seconds}' \
+    > "$CW_E2E_RUN_DIR/scenarios/domain-expansion/result.json"
+}
+
 cw_feature_all() {
   cw_drive_one issuance cw_feature_issuance || return 1
+  cw_drive_one domain-expansion cw_feature_domain_expansion || return 1
   cw_drive_one renewal cw_feature_renewal || return 1
   cw_drive_one keep cw_feature_keep || return 1
   cw_drive_one restart-process cw_feature_restart_process || return 1

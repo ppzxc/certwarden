@@ -70,7 +70,9 @@ different Node with `RENEW_THRESHOLD_DAYS=0`, blank ACME settings, and the
 read-only Admin key, so an accidental issuance or SSL write fails closed.
 It requires no ACME call, no SSL write, and no serving/issued fingerprint
 change. `all` runs `contention`, `keep`, `contexts`, `renewal`,
-`propagation`, and the PR-safe one-member etcd check in order.
+`propagation`, and the PR-safe one-member etcd check in order. The
+nightly/manual `domain-expansion` scenario runs separately after the restart
+matrix.
 
 ## Failure scenarios and tiers
 
@@ -226,10 +228,10 @@ and is also part of `run.sh nightly` / `make test-e2e-cluster-nightly`.
 
 | Scenario | Tier | Lifecycle operation | Proves |
 | --- | --- | --- | --- |
-| `cluster-restart-process` | nightly/manual | `docker compose restart` etcd and APISIX | Container IDs and volumes stay; issued copy, SSL resource, and fingerprint survive; keep Cycle does no ACME |
-| `cluster-recreate-preserve` | nightly/manual | `docker compose up -d --force-recreate` | Every etcd/APISIX container is replaced while volumes and issuance state survive; keep Cycle does no ACME |
-| `cluster-restart-simultaneous` | nightly/manual | Stop the full stack, then start all services together | etcd quorum, APISIX, Pebble, and challtestsrv become ready; all three Certwarden contexts converge |
-| `cluster-restart-ordered` | nightly/manual | Stop all, start etcd and wait for quorum, start APISIX, then run Certwardens | Dependency-ordered restart reaches the same final state |
+| `cluster-restart-process` | nightly/manual | `docker compose restart` etcd and APISIX | Container IDs and volumes stay; state survives a keep Cycle, then a forced DNS-01 renewal changes every serving fingerprint |
+| `cluster-recreate-preserve` | nightly/manual | `docker compose up -d --force-recreate` | Every etcd/APISIX container is replaced while volumes and state survive; keep does no ACME, then forced DNS-01 renewal converges |
+| `cluster-restart-simultaneous` | nightly/manual | Stop the full stack, then start all services together | etcd quorum, APISIX, Pebble, and challtestsrv become ready; all three Certwarden contexts keep with no ACME |
+| `cluster-restart-ordered` | nightly/manual | Stop all, start etcd and wait for quorum, start APISIX, then run Certwardens | Dependency-ordered restart reaches the same final state; keep Cycles do no ACME |
 | `cluster-reinit-volumes` | nightly/manual | `docker compose down -v --remove-orphans`, then start again | Empty state, fresh first issuance, new fingerprint and later `recorded_at` |
 
 Each restart scenario writes `scenarios/<name>/result.json` with
@@ -242,11 +244,11 @@ matrix because it intentionally destroys the run's disposable volumes.
 The unified workflow `.github/workflows/e2e-nightly.yml` runs on a schedule
 and `workflow_dispatch`. It runs Bats, single-Node E2E, the #18 PR core,
 #19 `failure-recovery`, the #20 `nightly` scenario group, #21
-`etcd-quorum-nightly`, and #23 `restart-matrix`. Scheduled runs leave the
-manual timing-sensitive scenario unexecuted/`unverified`; a manual dispatch
-with `tier=manual` includes it through `scenario all`. The workflow always
-uploads per-tier evidence and a coverage report. There is no per-ticket
-workflow.
+`etcd-quorum-nightly`, #23 `restart-matrix`, and the #14 follow-up
+`domain-expansion`. Scheduled runs leave the manual timing-sensitive scenario
+unexecuted/`unverified`; a manual dispatch with `tier=manual` includes it
+through `scenario all`. The workflow always uploads per-tier evidence and a
+coverage report. There is no per-ticket workflow.
 
 ## Coverage report
 

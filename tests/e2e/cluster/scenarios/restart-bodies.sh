@@ -100,12 +100,20 @@ cw_scenario_restart_process_body() {
   cw_cluster_record_etcd || true
   cw_cluster_record_apisix_all || true
 
+  _cw_restart_process_renew_rc=0
+  _cw_restart_process_renew_fp=
+  _cw_restart_process_renew_fp=$(cw_scenario_restart_renew \
+    "$_cw_restart_process_name" b "$_cw_restart_process_fp") ||
+    _cw_restart_process_renew_rc=$?
+
   jq -n \
     --argjson restart_rc "$_cw_restart_process_rc" \
     --argjson container_ids_unchanged "$_cw_restart_process_ids" \
     --argjson volumes_preserved "$_cw_restart_process_volumes" \
     --argjson state_preserved "$_cw_restart_process_preserved" \
     --argjson keep_cycle_rc "$_cw_restart_process_keep_rc" \
+    --argjson renewal_rc "$_cw_restart_process_renew_rc" \
+    --arg renewed_fingerprint "$_cw_restart_process_renew_fp" \
     --argjson quorum_restored "$_cw_restart_process_quorum" \
     --argjson lock_clear "$_cw_restart_process_lock" \
     --arg before "$_cw_restart_process_fp" \
@@ -114,6 +122,8 @@ cw_scenario_restart_process_body() {
       volumes_preserved: $volumes_preserved,
       state_preserved: $state_preserved,
       keep_cycle_rc: $keep_cycle_rc,
+      renewal_rc: $renewal_rc,
+      renewed_fingerprint: $renewed_fingerprint,
       quorum_restored: $quorum_restored,
       lock_clear: $lock_clear,
       serving_sha256: $before}' \
@@ -124,6 +134,8 @@ cw_scenario_restart_process_body() {
     [ "$_cw_restart_process_volumes" = true ] &&
     [ "$_cw_restart_process_preserved" = true ] &&
     [ "$_cw_restart_process_keep_rc" -eq 0 ] &&
+    [ "$_cw_restart_process_renew_rc" -eq 0 ] &&
+    [ -n "$_cw_restart_process_renew_fp" ] &&
     [ "$_cw_restart_process_quorum" = true ] &&
     [ "$_cw_restart_process_lock" = true ]
 }
@@ -226,12 +238,20 @@ cw_scenario_recreate_preserve_body() {
   cw_cluster_record_etcd || true
   cw_cluster_record_apisix_all || true
 
+  _cw_restart_recreate_renew_rc=0
+  _cw_restart_recreate_renew_fp=
+  _cw_restart_recreate_renew_fp=$(cw_scenario_restart_renew \
+    "$_cw_restart_recreate_name" b "$_cw_restart_recreate_fp") ||
+    _cw_restart_recreate_renew_rc=$?
+
   jq -n \
     --argjson recreate_rc "$_cw_restart_recreate_rc" \
     --argjson container_ids_changed "$_cw_restart_recreate_ids" \
     --argjson volumes_preserved "$_cw_restart_recreate_volumes" \
     --argjson state_preserved "$_cw_restart_recreate_preserved" \
     --argjson keep_cycle_rc "$_cw_restart_recreate_keep_rc" \
+    --argjson renewal_rc "$_cw_restart_recreate_renew_rc" \
+    --arg renewed_fingerprint "$_cw_restart_recreate_renew_fp" \
     --argjson quorum_restored "$_cw_restart_recreate_quorum" \
     --argjson lock_clear "$_cw_restart_recreate_lock" \
     --arg before "$_cw_restart_recreate_fp" \
@@ -240,6 +260,8 @@ cw_scenario_recreate_preserve_body() {
       volumes_preserved: $volumes_preserved,
       state_preserved: $state_preserved,
       keep_cycle_rc: $keep_cycle_rc,
+      renewal_rc: $renewal_rc,
+      renewed_fingerprint: $renewed_fingerprint,
       quorum_restored: $quorum_restored,
       lock_clear: $lock_clear,
       serving_sha256: $before}' \
@@ -250,6 +272,8 @@ cw_scenario_recreate_preserve_body() {
     [ "$_cw_restart_recreate_volumes" = true ] &&
     [ "$_cw_restart_recreate_preserved" = true ] &&
     [ "$_cw_restart_recreate_keep_rc" -eq 0 ] &&
+    [ "$_cw_restart_recreate_renew_rc" -eq 0 ] &&
+    [ -n "$_cw_restart_recreate_renew_fp" ] &&
     [ "$_cw_restart_recreate_quorum" = true ] &&
     [ "$_cw_restart_recreate_lock" = true ]
 }

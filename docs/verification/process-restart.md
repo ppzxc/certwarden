@@ -8,6 +8,8 @@
   APISIX SSL `update_time`.
 - Run a keep Cycle after the restart and prove it does not reissue or write the
   SSL resource.
+- Then force a DNS-01 renewal and prove the same containers/volumes serve the
+  replacement Certificate.
 
 ## 사용자 진입점
 
@@ -22,6 +24,9 @@ deleting volumes, then starts a keep Cycle. The observable end state is:
   and volumes.
 - `persistence/keep-after-process-restart-result.json` proves the post-restart
   Cycle made no ACME call and no Admin write.
+- The same result records `renewal_rc: 0` and a non-empty
+  `renewed_fingerprint`; the renewed serving fingerprint differs from the
+  pre-restart fingerprint.
 - `features/restart-process.json` reports `result: "success"` and `rc: 0`.
 
 ## 하네스 구동법
@@ -54,7 +59,7 @@ private-key scan:
 ```sh
 cat .e2e-evidence/current
 jq -e '.result == "success" and .rc == 0' "$(cat .e2e-evidence/current)/features/restart-process.json"
-jq -e '.result == "success" and .restart_rc == 0 and .container_ids_unchanged == true and .volumes_preserved == true and .state_preserved == true and .keep_cycle_rc == 0' "$(cat .e2e-evidence/current)/persistence/restart-process-result.json"
+jq -e '.result == "success" and .restart_rc == 0 and .container_ids_unchanged == true and .volumes_preserved == true and .state_preserved == true and .keep_cycle_rc == 0 and .renewal_rc == 0 and (.renewed_fingerprint | length) > 0' "$(cat .e2e-evidence/current)/persistence/restart-process-result.json"
 jq -e '.result == "success" and .acme_invoked == false and .fingerprint_unchanged == true and .issued_recorded_at_unchanged == true and .ssl_update_time_unchanged == true' "$(cat .e2e-evidence/current)/persistence/keep-after-process-restart-result.json"
 cat "$(cat .e2e-evidence/current)/security/private-key-scan.txt"
 ```

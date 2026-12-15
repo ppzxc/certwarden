@@ -99,6 +99,31 @@ write_scenario_result() {
   ! grep -Eq 'Real 3-host[^|]*\|[^|]*passed' "$OUT/coverage.md"
 }
 
+@test "coverage registers domain expansion in both layers" {
+  write_feature "$SINGLE_RUN" domain-expansion success
+  write_feature "$CLUSTER_RUN" domain-expansion success
+
+  run sh "$COVERAGE" \
+    --evidence-root "$EVIDENCE" \
+    --single-run "$SINGLE_RUN" \
+    --cluster-run "$CLUSTER_RUN" \
+    --output-dir "$OUT"
+  [ "$status" -eq 0 ]
+
+  run jq -e '
+    .tiers.single_node.registered == 8
+    and .tiers.single_host_cluster_simulation.registered == 22
+    and .pr.registered == 14
+    and .nightly.registered == 16
+    and (.scenarios[] | select(.name == "domain-expansion"
+      and .layer == "single-node") | .result == "passed")
+    and (.scenarios[] | select(.name == "domain-expansion"
+      and .layer == "single-host-cluster-simulation")
+      | .result == "passed")
+  ' "$OUT/coverage.json"
+  [ "$status" -eq 0 ]
+}
+
 @test "coverage fills missing scenario timing from feature evidence" {
   write_feature "$CLUSTER_RUN" keep success
   mkdir -p "$CLUSTER_RUN/scenarios/keep"
@@ -156,8 +181,10 @@ write_scenario_result() {
 @test "Bats coverage map names existing tests for every registered scenario" {
   run jq -e '
     .schema == 1
-    and (.layers["single-node"] | length) == 7
-    and (.layers["single-host-cluster-simulation"] | length) == 21
+    and (.layers["single-node"] | length) == 8
+    and (.layers["single-host-cluster-simulation"] | length) == 22
+    and .layers["single-node"]["domain-expansion"]
+    and .layers["single-host-cluster-simulation"]["domain-expansion"]
     and (.layers["single-node"].keep
       | index("tests/e2e_cluster_harness.bats") | not)
     and (.layers["single-host-cluster-simulation"].keep

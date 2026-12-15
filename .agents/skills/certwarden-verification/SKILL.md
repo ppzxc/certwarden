@@ -77,6 +77,7 @@ To reproduce one feature, use its exact registered name:
 
 ```sh
 sh tests/e2e/run.sh drive issuance
+sh tests/e2e/run.sh drive domain-expansion
 sh tests/e2e/run.sh drive renewal
 sh tests/e2e/run.sh drive keep
 sh tests/e2e/run.sh drive restart-process
@@ -226,6 +227,7 @@ sh tests/e2e/cluster/run.sh scenario manual    # manual scenarios only
 sh tests/e2e/cluster/run.sh scenario all       # every scenario
 sh tests/e2e/cluster/run.sh drive etcd-quorum-nightly
 sh tests/e2e/cluster/run.sh drive restart-matrix
+sh tests/e2e/cluster/run.sh drive domain-expansion
 ```
 
 The one-shot wrappers are:
@@ -237,14 +239,18 @@ make test-e2e-cluster-nightly
 ```
 
 `drive all` is the PR core and excludes nightly/manual scenarios. `nightly`
-runs the PR core, #19 failure recovery, #20 scenarios, #21 quorum matrix, and
-#23 restart matrix. `run.sh nightly` defaults to the non-manual scenario
-group; set `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` to include the manual
-timing-sensitive scenario. The local `make test-e2e-cluster-nightly` wrapper
-sets that variable to `1` unless the caller overrides it. Scheduled CI sets
-it to `0`; a manual `workflow_dispatch` with `tier=manual` sets it to `1`.
+runs the PR core, #19 failure recovery, #20 scenarios, #21 quorum matrix, #23
+restart matrix, and domain expansion. `run.sh nightly` defaults to the
+non-manual scenario group; set `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` to include
+the manual timing-sensitive scenario. The local `make test-e2e-cluster-nightly`
+wrapper sets that variable to `1` unless the caller overrides it. Scheduled CI
+sets it to `0`; a manual `workflow_dispatch` with `tier=manual` sets it to `1`.
 `drive restart-matrix` runs the five restart modes with volume-deleting
-reinitialization last.
+reinitialization last. The process and volume-preserving recreate modes also
+force a DNS-01 renewal after their keep checks; the simultaneous and ordered
+modes restart the in-memory Pebble CA, so they prove keep/no-ACME behavior
+instead. Domain expansion proves a one-name Certificate is replaced by a
+two-name Certificate on one SSL resource.
 
 ### Cluster evidence
 

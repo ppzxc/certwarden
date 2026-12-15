@@ -438,6 +438,7 @@ do
       timeout_seconds: $timeout}' >> "$tmp/single-scenarios.jsonl"
 done << 'EOF'
 issuance|15|Empty state becomes one Pebble-issued Certificate served for the whole Domain set.
+domain-expansion|14|A one-domain Certificate is replaced by a two-domain Certificate and one SSL resource.
 renewal|15|The next due Cycle replaces the serving Certificate and fingerprint.
 keep|17|A non-due Cycle performs no ACME call and no SSL write.
 recovery|15|Deploy-only recovery converges APISIX without ACME after a write failure.

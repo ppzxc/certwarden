@@ -20,7 +20,7 @@ setup() {
   export CW_E2E_RUN_ID CW_E2E_PROJECT CW_E2E_TMP
   mkdir -p "$CW_E2E_RUN_DIR" "$CW_E2E_TMP" "$BATS_TEST_TMPDIR/bin"
 
-  cat > "$BATS_TEST_TMPDIR/bin/docker" << 'EOF'
+  cat >"$BATS_TEST_TMPDIR/bin/docker" <<'EOF'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$DOCKER_STUB_LOG"
 case " $* " in
@@ -46,7 +46,7 @@ EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/docker"
   DOCKER_STUB_LOG=$BATS_TEST_TMPDIR/docker.log
   export DOCKER_STUB_LOG
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   export PATH
 
@@ -59,12 +59,12 @@ EOF
 
 teardown() {
   if [ -n "${TARGET_PID:-}" ]; then
-    kill "$TARGET_PID" 2> /dev/null || true
-    wait "$TARGET_PID" 2> /dev/null || true
+    kill "$TARGET_PID" 2>/dev/null || true
+    wait "$TARGET_PID" 2>/dev/null || true
   fi
   for pidfile in "$CW_E2E_RUN_DIR"/scenarios/*/proxy-*.pid; do
     [ -f "$pidfile" ] || continue
-    kill "$(cat "$pidfile")" 2> /dev/null || true
+    kill "$(cat "$pidfile")" 2>/dev/null || true
   done
 }
 
@@ -82,6 +82,33 @@ teardown() {
     select(.event == "probe" and .data.namespace == "issue20")
   ' "$CW_E2E_RUN_DIR/scenarios/helper-order/events.jsonl"
   [ "$status" -eq 0 ]
+}
+
+@test "cluster scenario loader registers domain expansion" {
+  run command -v cw_scenario_cluster_domain_expansion
+  [ "$status" -eq 0 ]
+}
+
+@test "domain expansion tier metadata matches its drive entrypoint" {
+  run jq -e '
+    .schema == 1
+    and .scenario == "domain-expansion"
+    and .script == "domain-expansion.sh"
+    and .tier == "nightly"
+    and .manual == true
+    and .topology == "single-host-3-node-simulation"
+    and .simulation == true
+    and (.entrypoints | index("sh tests/e2e/cluster/run.sh drive domain-expansion"))
+    and (.assertions | length) > 0
+  ' "$CW_E2E_SCENARIO_DIR/domain-expansion.tier.json"
+  [ "$status" -eq 0 ]
+}
+
+@test "restart scenarios renew after preserved-state checks" {
+  grep -q 'cw_scenario_restart_renew' \
+    "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/restart-helpers.sh"
+  grep -q 'cw_scenario_restart_renew' \
+    "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/restart-bodies.sh"
 }
 
 @test "scenario metadata assigns every #20 scenario a nightly/manual tier" {
@@ -107,7 +134,7 @@ teardown() {
     [ -n "$script" ] || continue
     [ -x "$CW_E2E_SCENARIO_DIR/$script" ] || return 1
     grep -q "^# tier: $tier$" "$CW_E2E_SCENARIO_DIR/$script" || return 1
-  done << EOF
+  done <<EOF
 $(jq -r '.scenarios[] | .script + " " + .tier' \
     "$CW_E2E_SCENARIO_DIR/metadata.json")
 EOF
@@ -139,7 +166,7 @@ EOF
 
 @test "scenario loader uses an allowlist and never sources entry scripts" {
   mkdir -p "$BATS_TEST_TMPDIR/cluster/scenarios"
-  cat > "$BATS_TEST_TMPDIR/cluster/scenarios/entry.sh" << 'EOF'
+  cat >"$BATS_TEST_TMPDIR/cluster/scenarios/entry.sh" <<'EOF'
 #!/bin/sh
 : > "$BATS_TEST_TMPDIR/entry-was-sourced"
 EOF
@@ -179,9 +206,9 @@ EOF
   run "$CERTWARDEN_ROOT/tests/e2e/cluster/run.sh" help
   [ "$status" -eq 0 ]
   case $output in
-    *scenario*) ;; *)
-      return 1
-      ;;
+  *scenario*) ;; *)
+    return 1
+    ;;
   esac
 
   run "$CERTWARDEN_ROOT/tests/e2e/cluster/run.sh" scenario
@@ -195,22 +222,22 @@ EOF
 }
 
 @test "detached cycle helper starts a named compose run for one Node" {
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
 
   cw_scenario_cycle_start sigterm-test b s20-test-b \
     -e APISIX_ADMIN_TIMEOUT_SECONDS=60 -e DOMAINS=test.certwarden.test
 
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"compose -p certwarden-e2e-cluster-test-run"*"run -d --no-deps -T --name certwarden-e2e-cluster-test-run-s20-test-b"*"-e APISIX_ADMIN_TIMEOUT_SECONDS=60"*"-e DOMAINS=test.certwarden.test"*"certwarden-b run-cycle"*) ;;
-    *) return 1 ;;
+  *"compose -p certwarden-e2e-cluster-test-run"*"run -d --no-deps -T --name certwarden-e2e-cluster-test-run-s20-test-b"*"-e APISIX_ADMIN_TIMEOUT_SECONDS=60"*"-e DOMAINS=test.certwarden.test"*"certwarden-b run-cycle"*) ;;
+  *) return 1 ;;
   esac
   [ -f "$CW_E2E_RUN_DIR/scenarios/sigterm-test/s20-test-b.container" ]
   [ -f "$CW_E2E_RUN_DIR/scenarios/sigterm-test/s20-test-b.started_at" ]
 }
 
 @test "detached cycle signal and wait record kill time, rc, and sanitized log" {
-  : > "$DOCKER_STUB_LOG"
+  : >"$DOCKER_STUB_LOG"
   cw_scenario_cycle_start sigterm-test a s20-test-a
   DOCKER_STUB_WAIT_RC=143
   export DOCKER_STUB_WAIT_RC
@@ -229,8 +256,8 @@ SECRET_KEY_MATERIAL
   ! grep -q 'SECRET_KEY_MATERIAL' "$CW_E2E_RUN_DIR/cycles/s20-test-a.log"
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"kill --signal=TERM certwarden-e2e-cluster-test-run-s20-test-a"*) ;;
-    *) return 1 ;;
+  *"kill --signal=TERM certwarden-e2e-cluster-test-run-s20-test-a"*) ;;
+  *) return 1 ;;
   esac
   run jq -e '
     .event == "cycle-wait"
@@ -243,16 +270,16 @@ SECRET_KEY_MATERIAL
 @test "lock snapshot records marker, lease, and TTL without key material" {
   cw_etcdctl() {
     case " $* " in
-      *" get /locks/certwarden --print-value-only "*)
-        printf 'node-a 42 token'
-        ;;
-      *" get /locks/certwarden --write-out=json "*)
-        printf '%s' '{"kvs":[{"lease":4660}]}'
-        ;;
-      *" lease timetolive 1234 --write-out=json "*)
-        printf '%s' '{"leases":[{"ID":4660,"TTL":1200,"remaining_ttl":1199}]}'
-        ;;
-      *) return 1 ;;
+    *" get /locks/certwarden --print-value-only "*)
+      printf 'node-a 42 token'
+      ;;
+    *" get /locks/certwarden --write-out=json "*)
+      printf '%s' '{"kvs":[{"lease":4660}]}'
+      ;;
+    *" lease timetolive 1234 --write-out=json "*)
+      printf '%s' '{"leases":[{"ID":4660,"TTL":1200,"remaining_ttl":1199}]}'
+      ;;
+    *) return 1 ;;
     esac
   }
 
@@ -274,14 +301,14 @@ SECRET_KEY_MATERIAL
 @test "lease cleanup revokes the observed lease instead of waiting" {
   mkdir -p "$CW_E2E_RUN_DIR/scenarios/sigkill-test"
   printf '1234\n' \
-    > "$CW_E2E_RUN_DIR/scenarios/sigkill-test/lock-before.lease-hex"
-  : > "$DOCKER_STUB_LOG"
+    >"$CW_E2E_RUN_DIR/scenarios/sigkill-test/lock-before.lease-hex"
+  : >"$DOCKER_STUB_LOG"
   cw_etcdctl() {
-    printf 'etcdctl %s\n' "$*" >> "$DOCKER_STUB_LOG"
+    printf 'etcdctl %s\n' "$*" >>"$DOCKER_STUB_LOG"
     case " $* " in
-      *" lease revoke 1234 "*) printf 'lease 1234 revoked\n' ;;
-      *" get /locks/certwarden --print-value-only "*) : ;;
-      *) : ;;
+    *" lease revoke 1234 "*) printf 'lease 1234 revoked\n' ;;
+    *" get /locks/certwarden --print-value-only "*) : ;;
+    *) : ;;
     esac
   }
 
@@ -289,8 +316,8 @@ SECRET_KEY_MATERIAL
 
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"etcdctl lease revoke 1234"*) ;;
-    *) return 1 ;;
+  *"etcdctl lease revoke 1234"*) ;;
+  *) return 1 ;;
   esac
   [ -f "$CW_E2E_RUN_DIR/scenarios/sigkill-test/lease-revoke-before.txt" ]
 }
@@ -298,8 +325,8 @@ SECRET_KEY_MATERIAL
 @test "admin proxy forwards GET and blocks PUT until released" {
   target_port_file=$BATS_TEST_TMPDIR/target.port
   target_log=$BATS_TEST_TMPDIR/target.requests
-  : > "$target_log"
-  python3 - "$target_port_file" "$target_log" << 'PY' &
+  : >"$target_log"
+  python3 - "$target_port_file" "$target_log" <<'PY' &
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -353,8 +380,8 @@ PY
     "http://127.0.0.1:$port/apisix/admin/ssls/1"
   [ "$status" -eq 0 ]
   case $output in
-    *'"value"'*) ;;
-    *) return 1 ;;
+  *'"value"'*) ;;
+  *) return 1 ;;
   esac
 
   run curl --silent --max-time 1 --request PUT --data-binary '{}' \
@@ -376,8 +403,8 @@ PY
 @test "admin proxy can hold a PUT response after APISIX received it" {
   target_port_file=$BATS_TEST_TMPDIR/target.port
   target_log=$BATS_TEST_TMPDIR/target.requests
-  : > "$target_log"
-  python3 - "$target_port_file" "$target_log" << 'PY' &
+  : >"$target_log"
+  python3 - "$target_port_file" "$target_log" <<'PY' &
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer

@@ -205,9 +205,21 @@ three are explicit modules sourced by `cluster/harness.sh`; the per-scenario
 All five are nightly/manual, single-host simulations. The volume-preserving
 scenarios require the issued copy, SSL resource, serving fingerprint, and
 `recorded_at` to survive and then run keep Cycles that must not call ACME or
-write the SSL resource. `cluster-reinit-volumes` requires the old containers,
-volumes, SSL resource, and issued copy to be gone before a fresh first
-issuance with a new fingerprint and a strictly greater `recorded_at`.
+write the SSL resource. The process and volume-preserving recreate modes then
+force a DNS-01 renewal and require a new fingerprint on every APISIX; their
+`result.json` records `renewal_rc` and `renewed_fingerprint`. The simultaneous
+and dependency-ordered modes also restart the in-memory Pebble CA, so they
+prove keep/no-ACME behavior rather than post-restart ACME renewal.
+`cluster-reinit-volumes` requires the old containers, volumes, SSL resource,
+and issued copy to be gone before a fresh first issuance with a new
+fingerprint and a strictly greater `recorded_at`.
+
+`domain-expansion` starts with a one-name Domain set, then adds a second name
+through forced DNS-01 renewal. It is a nightly/manual `drive` scenario and
+requires one SSL resource with both SNIs, one issued copy, all three APISIX
+endpoints on the expanded Certificate, and a clear lock. The scenario resets
+its disposable SSL/issued state before starting and is run last in the nightly
+matrix.
 
 Evidence is under `scenarios/<name>/`: `result.json` (duration, timeout,
 result, simulation label), `before/` and `after/snapshot.json` (serving

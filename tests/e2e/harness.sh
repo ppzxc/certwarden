@@ -631,6 +631,10 @@ cw_cmd_drive() {
         cw_drive_one "$_cw_drive_feature" cw_feature_reinit_volumes ||
           _cw_drive_rc=$?
         ;;
+      domain-expansion | domain-change)
+        cw_drive_one "$_cw_drive_feature" cw_feature_domain_expansion ||
+          _cw_drive_rc=$?
+        ;;
       *)
         cw_fail "unknown feature $_cw_drive_feature"
         _cw_drive_rc=2

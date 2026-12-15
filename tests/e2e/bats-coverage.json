@@ -30,6 +30,9 @@
       ],
       "reinit-volumes": [
         "tests/e2e_harness.bats"
+      ],
+      "domain-expansion": [
+        "tests/e2e_harness.bats"
       ]
     },
     "single-host-cluster-simulation": {
@@ -98,6 +101,10 @@
       ],
       "restart-matrix": [
         "tests/e2e_restart_matrix.bats"
+      ],
+      "domain-expansion": [
+        "tests/e2e_cluster_scenarios.bats",
+        "tests/e2e_cluster_harness.bats"
       ]
     }
   }
