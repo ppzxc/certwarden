@@ -158,10 +158,11 @@ make test-e2e-coverage          # coverage.json + coverage.md
 `make test-e2e-full` runs lint, the contract/Bats suite, the single-Node E2E
 with its isolated port block, the cluster nightly E2E with
 `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` and its isolated port block, then strict
-coverage. It writes a Bats result JSON under `.e2e-evidence/` for the coverage
-report and passes the captured run directories explicitly to the coverage CLI.
-When a layer fails, it continues through the remaining layers and writes the
-report before exiting non-zero. The target is not part of `make ci`.
+coverage. It honors `CW_E2E_EVIDENCE_ROOT`, writes the Bats and runner result
+files under that root, and passes the captured run directories and result files
+explicitly to the coverage CLI. When a layer fails, it continues through the
+remaining layers and writes the report before exiting non-zero. The target is
+not part of `make ci`.
 
 `tests/e2e/coverage.sh` consumes the PR registration, #19/#20/#23
 `*.tier.json`, the #14 `domain-expansion.tier.json`, #20 `metadata.json`,

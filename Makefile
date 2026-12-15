@@ -100,9 +100,10 @@ test-e2e-full: $(BATS)
 		$(BATS) tests/*.bats || test_rc=$$?; \
 	fi; \
 	record_failure $$test_rc; \
-	mkdir -p .e2e-evidence; \
+	evidence_root=$${CW_E2E_EVIDENCE_ROOT:-.e2e-evidence}; \
+	mkdir -p "$$evidence_root"; \
 	if [ "$$test_rc" -eq 0 ]; then bats_result=success; else bats_result=failure; fi; \
-	bats_result_file=$$(mktemp .e2e-evidence/bats-result.XXXXXX.json); \
+	bats_result_file=$$(mktemp "$$evidence_root/bats-result.XXXXXX.json"); \
 	bats_result_rc=$$?; \
 	record_failure $$bats_result_rc; \
 	if [ "$$bats_result_rc" -eq 0 ]; then \
@@ -119,9 +120,18 @@ test-e2e-full: $(BATS)
 	CW_E2E_APISIX_ADMIN_PORT=49580 \
 	CW_E2E_APISIX_SSL_PORT=49843 \
 	sh tests/e2e/run.sh all; \
-	record_failure $$?; \
-	if [ -f .e2e-evidence/current ]; then \
-		single_run=$$(cat .e2e-evidence/current); \
+	single_rc=$$?; \
+	record_failure $$single_rc; \
+	if [ -f "$$evidence_root/current" ]; then \
+		single_run=$$(cat "$$evidence_root/current"); \
+	fi; \
+	if [ "$$single_rc" -eq 0 ]; then single_result=success; else single_result=failure; fi; \
+	single_result_file=$$(mktemp "$$evidence_root/single-result.XXXXXX"); \
+	single_result_write_rc=$$?; \
+	record_failure $$single_result_write_rc; \
+	if [ "$$single_result_write_rc" -eq 0 ]; then \
+		printf '%s\n' "$$single_result" > "$$single_result_file"; \
+		record_failure $$?; \
 	fi; \
 	cluster_run=; \
 	CW_E2E_NIGHTLY_INCLUDE_MANUAL=1 \
@@ -139,17 +149,32 @@ test-e2e-full: $(BATS)
 	CW_E2E_APISIX2_SSL_PORT=40344 \
 	CW_E2E_APISIX3_SSL_PORT=40345 \
 	sh tests/e2e/cluster/run.sh nightly; \
-	record_failure $$?; \
-	if [ -f .e2e-evidence/cluster-current ]; then \
-		cluster_run=$$(cat .e2e-evidence/cluster-current); \
+	cluster_rc=$$?; \
+	record_failure $$cluster_rc; \
+	if [ -f "$$evidence_root/cluster-current" ]; then \
+		cluster_run=$$(cat "$$evidence_root/cluster-current"); \
+	fi; \
+	if [ "$$cluster_rc" -eq 0 ]; then cluster_result=success; else cluster_result=failure; fi; \
+	cluster_result_file=$$(mktemp "$$evidence_root/cluster-result.XXXXXX"); \
+	cluster_result_write_rc=$$?; \
+	record_failure $$cluster_result_write_rc; \
+	if [ "$$cluster_result_write_rc" -eq 0 ]; then \
+		printf '%s\n' "$$cluster_result" > "$$cluster_result_file"; \
+		record_failure $$?; \
 	fi; \
 	set -- --bats-result "$$bats_result_file" \
 		--require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual; \
 	if [ -n "$$single_run" ]; then \
 		set -- "$$@" --single-run "$$single_run"; \
 	fi; \
+	if [ -n "$$single_result_file" ]; then \
+		set -- "$$@" --single-result "$$single_result_file"; \
+	fi; \
 	if [ -n "$$cluster_run" ]; then \
 		set -- "$$@" --cluster-run "$$cluster_run"; \
+	fi; \
+	if [ -n "$$cluster_result_file" ]; then \
+		set -- "$$@" --cluster-result "$$cluster_result_file"; \
 	fi; \
 	sh tests/e2e/coverage.sh "$$@"; \
 	record_failure $$?; \
