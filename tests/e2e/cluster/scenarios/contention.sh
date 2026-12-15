@@ -3,7 +3,7 @@
 # Sourced by cluster/harness.sh.
 
 cw_contention_run_node() {
-  cw_cluster_cycle "$1" "$2" -e RENEW_THRESHOLD_DAYS=0
+  cw_cluster_cycle "$1" "$2" -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0
 }
 
 cw_scenario_contention() {

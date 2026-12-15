@@ -12,7 +12,7 @@ setup() {
   unset ETCDCTL_KEY
   unset ETCDCTL_CACERT
   unset ETCDCTL_AUTH_JWT_TOKEN
-  unset ETCD_LOCK_KEY
+  unset CERTWARDEN_ETCD_LOCK_KEY
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
   # shellcheck disable=SC1091
@@ -22,8 +22,8 @@ setup() {
   . "$CERTWARDEN_ROOT/tests/deploy_admin.sh"
   cw_test_admin_start
   cw_test_admin_respond_serving_cert
-  DOMAINS=example.com
-  export DOMAINS
+  CERTWARDEN_DOMAINS=example.com
+  export CERTWARDEN_DOMAINS
   # shellcheck disable=SC1091
   . "$CERTWARDEN_ROOT/lib/common.sh"
   # shellcheck disable=SC1091
@@ -83,7 +83,7 @@ teardown() {
   [ -n "$lease_dec" ]
   lease_hex=$(printf '%x' "$lease_dec")
   ttl=$(etcdctl lease timetolive "$lease_hex" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s)
   case $ttl in
@@ -118,7 +118,7 @@ teardown() {
       ;;
   esac
   case $cmdline in
-    *"$ETCD_ENDPOINTS"*) ;;
+    *"$CERTWARDEN_ETCD_ENDPOINTS"*) ;;
     *)
       printf 'cmdline missing endpoint: %s\n' "$cmdline" >&2
       return 1
@@ -213,7 +213,7 @@ teardown() {
   pid=$_cw_etcd_keepalive_pid
   before=$(_cw_test_decoded /locks/certwarden)
   list=$(etcdctl lease list \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s)
   lines=$(printf '%s\n' "$list" | wc -l | tr -d ' ')
@@ -225,7 +225,7 @@ teardown() {
   after=$(_cw_test_decoded /locks/certwarden)
   [ "$after" = "$before" ]
   list2=$(etcdctl lease list \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s)
   lines2=$(printf '%s\n' "$list2" | wc -l | tr -d ' ')
@@ -245,8 +245,8 @@ EOF
   PATH="$stub:$PATH" timeout 1 sh -c '
     CERTWARDEN_ROOT=$1
     export CERTWARDEN_ROOT
-    ETCD_ENDPOINTS=http://127.0.0.1:1
-    export ETCD_ENDPOINTS
+    CERTWARDEN_ETCD_ENDPOINTS=http://127.0.0.1:1
+    export CERTWARDEN_ETCD_ENDPOINTS
     # shellcheck disable=SC1091
     . "$CERTWARDEN_ROOT/lib/common.sh"
     # shellcheck disable=SC1091
@@ -264,14 +264,14 @@ EOF
 
 _cw_test_put() {
   etcdctl put "$1" "$2" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s
 }
 
 _cw_test_del() {
   etcdctl del "$1" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s
 }
@@ -300,7 +300,7 @@ _cw_test_del() {
   lease_dec=$(printf '%s' "$json" | tr -d '[:space:]' | sed -n 's/.*"lease":\([0-9][0-9]*\).*/\1/p')
   lease_hex=$(printf '%x' "$lease_dec")
   etcdctl lease revoke "$lease_hex" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s > /dev/null
 
@@ -381,8 +381,8 @@ EOF
   rm -rf "$stub"
 }
 
-@test "lock key defaults to /locks/certwarden and honors ETCD_LOCK_KEY" {
-  unset ETCD_LOCK_KEY
+@test "lock key defaults to /locks/certwarden and honors CERTWARDEN_ETCD_LOCK_KEY" {
+  unset CERTWARDEN_ETCD_LOCK_KEY
   _cw_test_del /locks/certwarden
   _cw_test_del /locks/certwarden-alt
 
@@ -394,8 +394,8 @@ EOF
   cw_lock_release || status=$?
   [ "$status" -eq 0 ]
 
-  ETCD_LOCK_KEY=/locks/certwarden-alt
-  export ETCD_LOCK_KEY
+  CERTWARDEN_ETCD_LOCK_KEY=/locks/certwarden-alt
+  export CERTWARDEN_ETCD_LOCK_KEY
   status=0
   cw_lock_acquire || status=$?
   [ "$status" -eq 0 ]
@@ -410,8 +410,8 @@ EOF
 }
 
 @test "lock key with a space: run-cycle exits 0 and leaves the key empty" {
-  ETCD_LOCK_KEY='/locks/cert warden'
-  export ETCD_LOCK_KEY
+  CERTWARDEN_ETCD_LOCK_KEY='/locks/cert warden'
+  export CERTWARDEN_ETCD_LOCK_KEY
 
   run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
   [ "$status" -eq 0 ]

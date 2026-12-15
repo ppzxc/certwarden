@@ -4,7 +4,7 @@ setup() {
   unset ETCDCTL_ENDPOINTS
   unset ETCDCTL_DIAL_TIMEOUT
   unset ETCDCTL_COMMAND_TIMEOUT
-  unset ETCD_LOCK_KEY
+  unset CERTWARDEN_ETCD_LOCK_KEY
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
   # shellcheck disable=SC1091
@@ -76,7 +76,7 @@ teardown() {
   [ "$status" -eq 0 ]
 
   etcdctl put /locks/certwarden other-cycle \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s
 
@@ -98,7 +98,7 @@ teardown() {
   [ "$prefix" != "$_cw_etcd_marker" ]
 
   etcdctl put /locks/certwarden "$prefix" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s
 

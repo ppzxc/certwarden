@@ -3,16 +3,16 @@
 cw_test_etcd_start() {
   CW_ETCD_PORT=$1
   _cw_test_peer=$2
-  ETCD_ENDPOINTS="http://127.0.0.1:$CW_ETCD_PORT"
-  export ETCD_ENDPOINTS
+  CERTWARDEN_ETCD_ENDPOINTS="http://127.0.0.1:$CW_ETCD_PORT"
+  export CERTWARDEN_ETCD_ENDPOINTS
   CW_ETCD_BIN=$(sh "$CERTWARDEN_ROOT/tests/etcd_fixture.sh")
   export PATH="$CW_ETCD_BIN:$PATH"
   CW_ETCD_DATA=$(mktemp -d)
   etcd \
     --name default \
     --data-dir "$CW_ETCD_DATA" \
-    --listen-client-urls "$ETCD_ENDPOINTS" \
-    --advertise-client-urls "$ETCD_ENDPOINTS" \
+    --listen-client-urls "$CERTWARDEN_ETCD_ENDPOINTS" \
+    --advertise-client-urls "$CERTWARDEN_ETCD_ENDPOINTS" \
     --listen-peer-urls "http://127.0.0.1:$_cw_test_peer" \
     --initial-advertise-peer-urls "http://127.0.0.1:$_cw_test_peer" \
     --initial-cluster "default=http://127.0.0.1:$_cw_test_peer" \
@@ -21,7 +21,7 @@ cw_test_etcd_start() {
     > "$CW_ETCD_DATA/etcd.log" 2>&1 &
   CW_ETCD_PID=$!
   i=0
-  until etcdctl --endpoints="$ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s endpoint health > /dev/null 2>&1; do
+  until etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" --dial-timeout=1s --command-timeout=4s endpoint health > /dev/null 2>&1; do
     i=$((i + 1))
     if [ "$i" -gt 50 ]; then
       printf 'etcd did not become ready\n' >&2
@@ -60,7 +60,7 @@ cw_test_etcd_stop() {
 
 _cw_test_get_json() {
   etcdctl get "$1" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     --write-out=json
@@ -75,7 +75,7 @@ _cw_test_decoded() {
 
 _cw_test_lease_ttl() {
   etcdctl lease timetolive "$1" \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s |
     sed -n 's/.*remaining(\([0-9][0-9]*\)s).*/\1/p'

@@ -19,9 +19,9 @@ cw_test_admin_start() {
     fi
     sleep 0.02
   done
-  APISIX_ADMIN_URL="http://127.0.0.1:$(cat "$CW_ADMIN_STATE/port")/apisix/admin/ssls/1"
-  APISIX_ADMIN_KEY=test-admin-key
-  export APISIX_ADMIN_URL APISIX_ADMIN_KEY
+  CERTWARDEN_APISIX_ADMIN_URL="http://127.0.0.1:$(cat "$CW_ADMIN_STATE/port")/apisix/admin/ssls/1"
+  CERTWARDEN_APISIX_ADMIN_KEY=test-admin-key
+  export CERTWARDEN_APISIX_ADMIN_URL CERTWARDEN_APISIX_ADMIN_KEY
 }
 
 cw_test_admin_stop() {
@@ -76,7 +76,7 @@ cw_test_seed_issued() {
     --argjson recorded_at "$4" \
     '{key: $key, fullchain: $fullchain, recorded_at: $recorded_at}') || return 2
   etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     put "/certwarden/issued/$1" "$_cw_test_seed_json" > /dev/null
@@ -84,7 +84,7 @@ cw_test_seed_issued() {
 
 cw_test_issued_json() {
   etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     get "/certwarden/issued/$1" --print-value-only

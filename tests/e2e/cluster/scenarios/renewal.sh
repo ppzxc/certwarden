@@ -38,7 +38,7 @@ cw_scenario_cluster_renewal() {
 
   cw_cluster_cycle "$_cw_renewal_node" \
     "renewal-$_cw_renewal_node" \
-    -e RENEW_THRESHOLD_DAYS=30 || return 1
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || return 1
   _cw_renewal_log=$CW_E2E_RUN_DIR/cycles/renewal-$_cw_renewal_node.log
   cw_assert_no_cloudflare "$_cw_renewal_log" || return 1
   cw_scenario_log_has_acme "$_cw_renewal_log" || {

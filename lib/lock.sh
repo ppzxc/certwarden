@@ -1,9 +1,9 @@
 #!/bin/sh
 _cw_lock_plugin() {
-  _cw_backend=${LOCK_BACKEND:-etcd}
+  _cw_backend=${CERTWARDEN_LOCK_BACKEND:-etcd}
   case "$_cw_backend" in
     *[!a-z0-9_]*)
-      _cw_err "invalid LOCK_BACKEND"
+      _cw_err "invalid CERTWARDEN_LOCK_BACKEND"
       return 2
       ;;
   esac

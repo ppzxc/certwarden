@@ -86,23 +86,23 @@ services:
     entrypoint:
       - /usr/local/bin/certwarden
     environment:
-      LOCK_BACKEND: etcd
-      DEPLOY_TARGET: apisix
-      DOMAINS: alpha.certwarden.test,beta.certwarden.test
-      ACME_ACCOUNT_EMAIL: certwarden@example.test
-      ACME_SERVER: https://pebble:14000/dir
-      ACME_DNS_HOOK: dns_challtestsrv
-      ACME_DNS_SLEEP: "0"
+      CERTWARDEN_LOCK_BACKEND: etcd
+      CERTWARDEN_DEPLOY_TARGET: apisix
+      CERTWARDEN_DOMAINS: alpha.certwarden.test,beta.certwarden.test
+      CERTWARDEN_ACME_ACCOUNT_EMAIL: certwarden@example.test
+      CERTWARDEN_ACME_SERVER: https://pebble:14000/dir
+      CERTWARDEN_ACME_DNS_HOOK: dns_challtestsrv
+      CERTWARDEN_ACME_DNS_SLEEP: "0"
       CHALLTESTSRV_URL: http://challtestsrv:8055
-      CA_BUNDLE: /etc/certwarden/pebble.minica.pem
+      CERTWARDEN_ACME_CA_BUNDLE: /etc/certwarden/pebble.minica.pem
       CF_Token: ""
-      RENEW_THRESHOLD_DAYS: "30"
-      ETCD_ENDPOINTS: http://etcd:2379
-      ETCD_LOCK_KEY: /locks/certwarden
-      APISIX_ADMIN_URL: http://apisix:9180/apisix/admin/ssls/1
-      APISIX_ADMIN_KEY: e2e-admin-key
-      APISIX_ADMIN_TIMEOUT_SECONDS: "10"
-      APISIX_SNIS: ""
+      CERTWARDEN_RENEW_THRESHOLD_DAYS: "30"
+      CERTWARDEN_ETCD_ENDPOINTS: http://etcd:2379
+      CERTWARDEN_ETCD_LOCK_KEY: /locks/certwarden
+      CERTWARDEN_APISIX_ADMIN_URL: http://apisix:9180/apisix/admin/ssls/1
+      CERTWARDEN_APISIX_ADMIN_KEY: e2e-admin-key
+      CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS: "10"
+      CERTWARDEN_APISIX_SNIS: ""
     volumes:
       - acme-state:/var/lib/certwarden/acme
       - ./dnsapi:/usr/lib/acme.sh/dnsapi:ro

@@ -46,13 +46,13 @@ the schema stable: `schema: 1`, and one metadata file per scenario script.
 2. `docker compose stop apisix2`; APISIX 2 must stop serving while APISIX 1
    and 3 keep serving the baseline.
 3. Run a forced write-required Cycle on surviving Node A
-   (`RENEW_THRESHOLD_DAYS=30`); it must succeed and change the serving
+   (`CERTWARDEN_RENEW_THRESHOLD_DAYS=30`); it must succeed and change the serving
    Certificate on the two survivors.
 4. `docker compose restart apisix2`; wait (bounded) for its fingerprint to
    match the survivors.
 5. `docker compose restart apisix1 apisix2 apisix3` with the etcd volumes
    intact; all three must serve the same Certificate again.
-6. Run a keep Cycle from Node B (`RENEW_THRESHOLD_DAYS=0`, blank ACME settings,
+6. Run a keep Cycle from Node B (`CERTWARDEN_RENEW_THRESHOLD_DAYS=0`, blank ACME settings,
    read-only Admin key). It must exit 0, invoke no ACME, change no issued-copy
    or SSL state, and leave all serving fingerprints unchanged.
 
@@ -68,7 +68,7 @@ dependency failure.
 
 1. Record baseline issued-copy/SSL/lock state and all serving fingerprints.
 2. Inject the dependency fault and run a forced renew Cycle
-   (`RENEW_THRESHOLD_DAYS=30`). It must exit non-zero, and its log must show
+   (`CERTWARDEN_RENEW_THRESHOLD_DAYS=30`). It must exit non-zero, and its log must show
    the injected dependency endpoint failing.
 3. Assert no partial issued-copy or SSL write, exactly one issued copy and
    one SSL resource per APISIX remain, the lock is clear, and all three

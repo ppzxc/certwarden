@@ -225,11 +225,11 @@ EOF
   : > "$DOCKER_STUB_LOG"
 
   cw_scenario_cycle_start sigterm-test b s20-test-b \
-    -e APISIX_ADMIN_TIMEOUT_SECONDS=60 -e DOMAINS=test.certwarden.test
+    -e CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=60 -e CERTWARDEN_DOMAINS=test.certwarden.test
 
   run cat "$DOCKER_STUB_LOG"
   case $output in
-    *"compose -p certwarden-e2e-cluster-test-run"*"run -d --no-deps -T --name certwarden-e2e-cluster-test-run-s20-test-b"*"-e APISIX_ADMIN_TIMEOUT_SECONDS=60"*"-e DOMAINS=test.certwarden.test"*"certwarden-b run-cycle"*) ;;
+    *"compose -p certwarden-e2e-cluster-test-run"*"run -d --no-deps -T --name certwarden-e2e-cluster-test-run-s20-test-b"*"-e CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS=60"*"-e CERTWARDEN_DOMAINS=test.certwarden.test"*"certwarden-b run-cycle"*) ;;
     *) return 1 ;;
   esac
   [ -f "$CW_E2E_RUN_DIR/scenarios/sigterm-test/s20-test-b.container" ]

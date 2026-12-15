@@ -700,16 +700,16 @@ cw_run_cycle_keep() {
   _cw_keep_name=$1
   shift
   cw_run_cycle "$_cw_keep_name" \
-    -e RENEW_THRESHOLD_DAYS=0 \
-    -e ACME_ACCOUNT_EMAIL= \
-    -e ACME_SERVER= \
-    -e APISIX_ADMIN_KEY=e2e-viewer-key \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 \
+    -e CERTWARDEN_ACME_ACCOUNT_EMAIL= \
+    -e CERTWARDEN_ACME_SERVER= \
+    -e CERTWARDEN_APISIX_ADMIN_KEY=e2e-viewer-key \
     "$@"
 }
 
 cw_assert_no_acme_log() {
   _cw_no_acme_log=$1
-  if grep -Eq 'dns_cf|dns_challtestsrv|acme\.sh|ACME_ACCOUNT_EMAIL|ACME_SERVER' \
+  if grep -Eq 'dns_cf|dns_challtestsrv|acme\.sh|CERTWARDEN_ACME_ACCOUNT_EMAIL|CERTWARDEN_ACME_SERVER' \
     "$_cw_no_acme_log" 2> /dev/null; then
     cw_fail "ACME was invoked during a keep Cycle"
     return 1

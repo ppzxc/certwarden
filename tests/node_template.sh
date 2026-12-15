@@ -30,23 +30,23 @@ assert_jq() {
 
 cat > "$tmp/expected-env.json" << 'EOF'
 {
-  "LOCK_BACKEND": "etcd",
-  "DEPLOY_TARGET": "apisix",
+  "CERTWARDEN_LOCK_BACKEND": "etcd",
+  "CERTWARDEN_DEPLOY_TARGET": "apisix",
   "AUTO_UPGRADE": "0",
-  "DOMAINS": "",
+  "CERTWARDEN_DOMAINS": "",
   "CF_Token": "",
-  "ACME_ACCOUNT_EMAIL": "",
-  "ACME_SERVER": "",
-  "ACME_DNS_HOOK": "dns_cf",
-  "ACME_DNS_SLEEP": "",
-  "CA_BUNDLE": "",
-  "RENEW_THRESHOLD_DAYS": "30",
-  "ETCD_ENDPOINTS": "http://127.0.0.1:2379",
-  "ETCD_LOCK_KEY": "/locks/certwarden",
-  "APISIX_ADMIN_URL": "http://127.0.0.1:9180/apisix/admin/ssls/1",
-  "APISIX_ADMIN_KEY": "test-admin-key",
-  "APISIX_ADMIN_TIMEOUT_SECONDS": "10",
-  "APISIX_SNIS": ""
+  "CERTWARDEN_ACME_ACCOUNT_EMAIL": "",
+  "CERTWARDEN_ACME_SERVER": "",
+  "CERTWARDEN_ACME_DNS_HOOK": "dns_cf",
+  "CERTWARDEN_ACME_DNS_SLEEP": "",
+  "CERTWARDEN_ACME_CA_BUNDLE": "",
+  "CERTWARDEN_RENEW_THRESHOLD_DAYS": "30",
+  "CERTWARDEN_ETCD_ENDPOINTS": "http://127.0.0.1:2379",
+  "CERTWARDEN_ETCD_LOCK_KEY": "/locks/certwarden",
+  "CERTWARDEN_APISIX_ADMIN_URL": "http://127.0.0.1:9180/apisix/admin/ssls/1",
+  "CERTWARDEN_APISIX_ADMIN_KEY": "test-admin-key",
+  "CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS": "10",
+  "CERTWARDEN_APISIX_SNIS": ""
 }
 EOF
 
@@ -87,7 +87,7 @@ $(jq -r 'keys[]' "$tmp/expected-env.json")
 EOF
 }
 
-printf '%s\n' 'APISIX_ADMIN_KEY=test-admin-key' > "$tmp/test.env"
+printf '%s\n' 'CERTWARDEN_APISIX_ADMIN_KEY=test-admin-key' > "$tmp/test.env"
 : > "$tmp/empty.env"
 if ! (
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
@@ -106,7 +106,7 @@ if (
     -f "$root/docker-compose.yml" config --format json \
     > /dev/null 2>&1
 ); then
-  fail "template renders with an empty APISIX_ADMIN_KEY"
+  fail "template renders with an empty CERTWARDEN_APISIX_ADMIN_KEY"
 fi
 
 default_services=$(

@@ -330,7 +330,7 @@ cw_scenario_restart_renew() {
   _cw_restart_renew_sni=alpha.certwarden.test
   _cw_restart_renew_cycle="$_cw_restart_renew_name-renew-$_cw_restart_renew_node"
   cw_cluster_cycle "$_cw_restart_renew_node" \
-    "$_cw_restart_renew_cycle" -e RENEW_THRESHOLD_DAYS=30 \
+    "$_cw_restart_renew_cycle" -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 \
     > /dev/null || return 1
   _cw_restart_renew_log=$CW_E2E_RUN_DIR/cycles/$_cw_restart_renew_cycle.log
   cw_assert_no_cloudflare "$_cw_restart_renew_log" > /dev/null || return 1

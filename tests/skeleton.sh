@@ -70,7 +70,7 @@ printf '%s\n' called > '$sentinel'
 exit 99
 EOF
 chmod +x "$stubdir/etcdctl"
-unset ETCD_ENDPOINTS
+unset CERTWARDEN_ETCD_ENDPOINTS
 status=0
 PATH="$stubdir:$PATH" timeout 1 bin/certwarden run-cycle > /tmp/certwarden-cycle.out 2> /tmp/certwarden-cycle.err || status=$?
 called=0

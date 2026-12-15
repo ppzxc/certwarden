@@ -94,7 +94,7 @@ case $action in
       exit 2
     fi
 
-    _cw_cycle_fencing_key=${ETCD_LOCK_KEY:-/locks/certwarden}
+    _cw_cycle_fencing_key=${CERTWARDEN_ETCD_LOCK_KEY:-/locks/certwarden}
     _cw_cycle_fencing_token=
     status=0
     # shellcheck disable=SC2119

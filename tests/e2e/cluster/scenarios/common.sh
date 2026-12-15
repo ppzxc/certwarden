@@ -363,7 +363,7 @@ cw_scenario_assert_no_acme_log() {
     cw_fail "missing keep-Cycle log"
     return 1
   fi
-  if grep -Eq 'dns_cf|dns_challtestsrv|acme\.sh|ACME_ACCOUNT_EMAIL|ACME_SERVER' \
+  if grep -Eq 'dns_cf|dns_challtestsrv|acme\.sh|CERTWARDEN_ACME_ACCOUNT_EMAIL|CERTWARDEN_ACME_SERVER' \
     "$_cw_scenario_no_acme_log" 2> /dev/null; then
     cw_fail "ACME was invoked during a keep Cycle"
     return 1
@@ -437,7 +437,7 @@ cw_scenario_ensure_base() {
     return 1
   }
   cw_cluster_cycle a "$_cw_scenario_ensure_name-setup" \
-    -e RENEW_THRESHOLD_DAYS=30 || return 1
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || return 1
   cw_assert_no_cloudflare \
     "$CW_E2E_RUN_DIR/cycles/$_cw_scenario_ensure_name-setup.log" || return 1
   cw_scenario_wait_converged "$_cw_scenario_ensure_name" setup \
@@ -465,10 +465,10 @@ cw_scenario_keep_cycle() {
   _cw_scenario_keep_rc=0
   cw_cluster_cycle "$_cw_scenario_keep_node" \
     "$_cw_scenario_keep_cycle_name" \
-    -e RENEW_THRESHOLD_DAYS=0 \
-    -e ACME_ACCOUNT_EMAIL= \
-    -e ACME_SERVER= \
-    -e APISIX_ADMIN_KEY="$CW_E2E_VIEWER_KEY" || _cw_scenario_keep_rc=$?
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 \
+    -e CERTWARDEN_ACME_ACCOUNT_EMAIL= \
+    -e CERTWARDEN_ACME_SERVER= \
+    -e CERTWARDEN_APISIX_ADMIN_KEY="$CW_E2E_VIEWER_KEY" || _cw_scenario_keep_rc=$?
   _cw_scenario_keep_log=$CW_E2E_RUN_DIR/cycles/$_cw_scenario_keep_cycle_name.log
   _cw_scenario_keep_no_acme=false
   if cw_scenario_assert_no_acme_log "$_cw_scenario_keep_log"; then

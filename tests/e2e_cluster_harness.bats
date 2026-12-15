@@ -98,14 +98,14 @@ EOF
   mkdir -p "$CW_E2E_RUN_DIR/cycles" "$CW_E2E_TMP"
   : >"$DOCKER_STUB_LOG"
 
-  run cw_cluster_cycle b cycle-b-1 -e RENEW_THRESHOLD_DAYS=0
+  run cw_cluster_cycle b cycle-b-1 -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0
 
   [ "$status" -eq 0 ]
   [ -f "$CW_E2E_RUN_DIR/cycles/cycle-b-1.rc" ]
   [ "$(cat "$CW_E2E_RUN_DIR/cycles/cycle-b-1.rc")" -eq 0 ]
   run cat "$DOCKER_STUB_LOG"
   case $output in
-  *"compose -p certwarden-e2e-cluster-test-run"*"run --rm --no-deps -T -e RENEW_THRESHOLD_DAYS=0 certwarden-b run-cycle"*) ;;
+  *"compose -p certwarden-e2e-cluster-test-run"*"run --rm --no-deps -T -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 certwarden-b run-cycle"*) ;;
   *) return 1 ;;
   esac
 }
@@ -120,7 +120,7 @@ EOF
   [ "$(cat "$CW_E2E_RUN_DIR/cycles/keep-b.rc")" -eq 0 ]
   run cat "$DOCKER_STUB_LOG"
   case $output in
-  *"run --rm --no-deps -T -e RENEW_THRESHOLD_DAYS=0 -e ACME_ACCOUNT_EMAIL= -e ACME_SERVER= -e APISIX_ADMIN_KEY=e2e-viewer-key certwarden-b run-cycle"*) ;;
+  *"run --rm --no-deps -T -e CERTWARDEN_RENEW_THRESHOLD_DAYS=0 -e CERTWARDEN_ACME_ACCOUNT_EMAIL= -e CERTWARDEN_ACME_SERVER= -e CERTWARDEN_APISIX_ADMIN_KEY=e2e-viewer-key certwarden-b run-cycle"*) ;;
   *) return 1 ;;
   esac
 }

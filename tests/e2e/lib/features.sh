@@ -53,9 +53,9 @@ cw_feature_recovery() {
   # Cycle must recover from the issued copy after the CA is unreachable.
   _cw_recovery_issue_rc=0
   cw_run_cycle recovery-issue \
-    -e APISIX_ADMIN_URL=http://apisix:9180/apisix/admin/ssls/2 \
-    -e APISIX_ADMIN_KEY=e2e-viewer-key \
-    -e DOMAINS=recovery.certwarden.test || _cw_recovery_issue_rc=$?
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix:9180/apisix/admin/ssls/2 \
+    -e CERTWARDEN_APISIX_ADMIN_KEY=e2e-viewer-key \
+    -e CERTWARDEN_DOMAINS=recovery.certwarden.test || _cw_recovery_issue_rc=$?
   [ "$_cw_recovery_issue_rc" -ne 0 ] || {
     cw_fail "viewer Admin key unexpectedly deployed the SSL resource"
     return 1
@@ -66,9 +66,9 @@ cw_feature_recovery() {
 
   cw_compose stop pebble challtestsrv || return 1
   cw_run_cycle recovery-deploy \
-    -e APISIX_ADMIN_URL=http://apisix:9180/apisix/admin/ssls/2 \
-    -e APISIX_ADMIN_KEY=e2e-admin-key \
-    -e DOMAINS=recovery.certwarden.test || return 1
+    -e CERTWARDEN_APISIX_ADMIN_URL=http://apisix:9180/apisix/admin/ssls/2 \
+    -e CERTWARDEN_APISIX_ADMIN_KEY=e2e-admin-key \
+    -e CERTWARDEN_DOMAINS=recovery.certwarden.test || return 1
   cw_wait_cert recovery.certwarden.test "$CW_E2E_TMP/recovery.pem" || return 1
   cw_assert_domains "$CW_E2E_TMP/recovery.pem" \
     recovery.certwarden.test || return 1
@@ -580,7 +580,7 @@ cw_renew_after_restart() {
   _cw_renew_after_old=$2
   _cw_renew_after_sni=alpha.certwarden.test
   _cw_renew_after_log=$CW_E2E_RUN_DIR/cycles/$_cw_renew_after_name.log
-  cw_run_cycle "$_cw_renew_after_name" -e RENEW_THRESHOLD_DAYS=30 \
+  cw_run_cycle "$_cw_renew_after_name" -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 \
     > /dev/null || return 1
   cw_assert_no_cloudflare "$_cw_renew_after_log" > /dev/null || return 1
   cw_assert_acme_dns01_log "$_cw_renew_after_log" > /dev/null || return 1
@@ -695,8 +695,8 @@ cw_feature_domain_expansion() {
   cw_domain_state_cleanup || return 1
 
   cw_run_cycle domain-initial \
-    -e DOMAINS=alpha.certwarden.test \
-    -e APISIX_SNIS=alpha.certwarden.test || return 1
+    -e CERTWARDEN_DOMAINS=alpha.certwarden.test \
+    -e CERTWARDEN_APISIX_SNIS=alpha.certwarden.test || return 1
   _cw_domain_initial_log=$CW_E2E_RUN_DIR/cycles/domain-initial.log
   cw_assert_no_cloudflare "$_cw_domain_initial_log" || return 1
   cw_assert_acme_dns01_log "$_cw_domain_initial_log" || return 1
@@ -713,9 +713,9 @@ cw_feature_domain_expansion() {
   cw_assert_lock_clear || return 1
 
   cw_run_cycle domain-expand \
-    -e DOMAINS=alpha.certwarden.test,beta.certwarden.test \
-    -e APISIX_SNIS=alpha.certwarden.test,beta.certwarden.test \
-    -e RENEW_THRESHOLD_DAYS=30 || return 1
+    -e CERTWARDEN_DOMAINS=alpha.certwarden.test,beta.certwarden.test \
+    -e CERTWARDEN_APISIX_SNIS=alpha.certwarden.test,beta.certwarden.test \
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || return 1
   _cw_domain_expand_log=$CW_E2E_RUN_DIR/cycles/domain-expand.log
   cw_assert_no_cloudflare "$_cw_domain_expand_log" || return 1
   cw_assert_acme_dns01_log "$_cw_domain_expand_log" || return 1

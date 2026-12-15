@@ -47,7 +47,7 @@ cw_scenario_apisix_failure_run() {
 
   # A write-required Cycle from a surviving Node must renew and publish.
   cw_cluster_cycle a apisix-failure-write \
-    -e RENEW_THRESHOLD_DAYS=30 || return 1
+    -e CERTWARDEN_RENEW_THRESHOLD_DAYS=30 || return 1
   cw_assert_no_cloudflare \
     "$CW_E2E_RUN_DIR/cycles/apisix-failure-write.log" || return 1
   cw_scenario_wait_changed_ports \

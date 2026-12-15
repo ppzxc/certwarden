@@ -1,5 +1,127 @@
 # certwarden
 
+Certwarden keeps one **Certificate** for a **Domain set** on one **SSL
+resource** across **Nodes**. Each **Cycle** tries to claim the **Leader** role
+through etcd; only the **Leader** issues or renews through ACME DNS-01 and
+writes the APISIX **SSL resource**. The issued copy is stored before deployment
+so a later **Cycle** can recover with deploy-only without issuing again.
+
+The root `docker-compose.yml` is the one **Node** per host, host-network
+operational template. The end-to-end harnesses under `tests/e2e/` are separate,
+disposable test topologies.
+
+## Running one Node
+
+Copy `conf/certwarden.env.example` to the untracked `.env`, fill in the
+required values (at least `CERTWARDEN_APISIX_ADMIN_KEY`, plus
+`CERTWARDEN_DOMAINS`, `CF_Token`, and ACME settings when a **Cycle** must
+issue), initialize the pinned submodule so the image build has
+`third_party/acme.sh`, then build/start and run one **Cycle** from host cron or
+a systemd timer:
+
+```sh
+git submodule update --init --recursive
+docker compose build certwarden
+docker compose up -d
+docker compose run --rm certwarden
+```
+
+`docker compose build certwarden` is required after code or configuration-key
+changes so the `certwarden:node` image matches the `.env` currently on the
+host. The `cycle` Compose profile keeps the one-shot Certwarden service out of
+`docker compose up -d`. Each **Node** needs its own host, etcd membership, and
+APISIX instance. See `conf/certwarden.env.example` for the configuration
+reference.
+
+### Configuration keys
+
+Configuration stays environment-variable based: Docker Compose reads `.env`
+from the repository root and passes the values to the one-shot Certwarden
+container. Keys follow these rules:
+
+- First-party Certwarden settings use the `CERTWARDEN_` prefix and
+  `UPPER_SNAKE_CASE`.
+- Third-party tool keys keep their upstream names: `CF_Token` and
+  `AUTO_UPGRADE` for acme.sh, and `ETCDCTL_*` for etcdctl.
+- Test-harness-only keys use the separate `CW_E2E_` prefix.
+- Secrets stay in the untracked `.env`; never commit them.
+
+Certwarden keys:
+
+| Key | Purpose |
+| --- | --- |
+| `CERTWARDEN_LOCK_BACKEND` | Lock plugin; currently `etcd` |
+| `CERTWARDEN_DEPLOY_TARGET` | Deploy plugin; currently `apisix` |
+| `CERTWARDEN_DOMAINS` | Comma-separated **Domain set** names |
+| `CERTWARDEN_ACME_ACCOUNT_EMAIL` | ACME account email; required for issuance or renewal |
+| `CERTWARDEN_ACME_SERVER` | ACME directory URL; no implicit CA default |
+| `CERTWARDEN_ACME_DNS_HOOK` | acme.sh DNS hook; defaults to `dns_cf` |
+| `CERTWARDEN_ACME_DNS_SLEEP` | Optional acme.sh DNS propagation wait in seconds |
+| `CERTWARDEN_ACME_CA_BUNDLE` | Optional private ACME CA bundle path |
+| `CERTWARDEN_RENEW_THRESHOLD_DAYS` | **Renewal threshold** in days; defaults to `30` |
+| `CERTWARDEN_ETCD_ENDPOINTS` | Comma-separated etcd endpoint URLs |
+| `CERTWARDEN_ETCD_LOCK_KEY` | etcd **Leader** lock key; defaults to `/locks/certwarden` |
+| `CERTWARDEN_APISIX_ADMIN_URL` | APISIX Admin **SSL resource** URL |
+| `CERTWARDEN_APISIX_ADMIN_KEY` | APISIX Admin key; required |
+| `CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS` | APISIX Admin request timeout; defaults to `10` |
+| `CERTWARDEN_APISIX_SNIS` | Comma-separated SNIs; empty uses the **Domain set** |
+
+#### Migrating from unprefixed keys
+
+Unprefixed Certwarden keys are no longer read. Rename existing `.env` entries
+to the `CERTWARDEN_` names:
+
+| Previous key | Current key |
+| --- | --- |
+| `LOCK_BACKEND` | `CERTWARDEN_LOCK_BACKEND` |
+| `DEPLOY_TARGET` | `CERTWARDEN_DEPLOY_TARGET` |
+| `DOMAINS` | `CERTWARDEN_DOMAINS` |
+| `ACME_ACCOUNT_EMAIL` | `CERTWARDEN_ACME_ACCOUNT_EMAIL` |
+| `ACME_SERVER` | `CERTWARDEN_ACME_SERVER` |
+| `ACME_DNS_HOOK` | `CERTWARDEN_ACME_DNS_HOOK` |
+| `ACME_DNS_SLEEP` | `CERTWARDEN_ACME_DNS_SLEEP` |
+| `CA_BUNDLE` | `CERTWARDEN_ACME_CA_BUNDLE` |
+| `RENEW_THRESHOLD_DAYS` | `CERTWARDEN_RENEW_THRESHOLD_DAYS` |
+| `ETCD_ENDPOINTS` | `CERTWARDEN_ETCD_ENDPOINTS` |
+| `ETCD_LOCK_KEY` | `CERTWARDEN_ETCD_LOCK_KEY` |
+| `APISIX_ADMIN_URL` | `CERTWARDEN_APISIX_ADMIN_URL` |
+| `APISIX_ADMIN_KEY` | `CERTWARDEN_APISIX_ADMIN_KEY` |
+| `APISIX_ADMIN_TIMEOUT_SECONDS` | `CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS` |
+| `APISIX_SNIS` | `CERTWARDEN_APISIX_SNIS` |
+
+`CF_Token`, `AUTO_UPGRADE`, and `ETCDCTL_*` keep their names and need no
+migration.
+
+To switch an existing deployment without allowing two **Nodes** to hold
+different **Leader** locks:
+
+1. Stop scheduled **Cycles** on every **Node** and wait for any in-flight
+   **Cycle** to finish.
+2. Update every **Node** together. Rename all keys with the table above and
+   make sure every **Node** uses the same `CERTWARDEN_ETCD_LOCK_KEY` value. For
+   example, `ETCD_LOCK_KEY=/custom/lock` must become
+   `CERTWARDEN_ETCD_LOCK_KEY=/custom/lock`; if it was unset, either leave it
+   unset or explicitly set `/locks/certwarden`. Do not let some **Nodes**
+   default to `/locks/certwarden` while others still point to a custom key.
+3. Rebuild and switch the Certwarden image together with the `.env` change:
+
+   ```sh
+   docker compose build certwarden
+   docker compose up -d
+   ```
+
+   An old `certwarden:node` image does not read the new keys and exits before
+   acquiring the lock while APISIX can still look healthy.
+4. Run one manual **Cycle** on a **Node** and confirm its exit code and result
+   match the intended keep/issue/renew action. Verify the shared etcd lock and
+   APISIX **SSL resource** before resuming scheduled **Cycles** on all
+   **Nodes**.
+5. To roll back, stop schedules on every **Node** and wait for any in-flight
+   **Cycle** to finish, then revert `docker-compose.yml`, the image, and the
+   `.env` keys together; do not run mixed old/new Compose files, images, or key
+   names across **Nodes**. Then run one manual **Cycle** and verify the shared
+   etcd lock and APISIX **SSL resource** before resuming schedules.
+
 ## Development
 
 Run these commands from the repository root.
@@ -11,16 +133,19 @@ Run these commands from the repository root.
 | `make test` | Run shell tests and Bats tests, including local etcd integration tests |
 | `make test-image` | Build the Docker image and verify its pinned tools |
 | `make test-e2e` | Run the single-Node Pebble, etcd, and APISIX end-to-end test |
-| `make test-e2e-cluster` | Run the three-Node single-host cluster end-to-end test |
-| `make ci` | Run lint, test, image, and both end-to-end checks in order |
+| `make test-e2e-cluster` | Run the three-Node single-host cluster end-to-end test (PR core) |
+| `make test-e2e-cluster-restart` | Run the cluster restart matrix |
+| `make test-e2e-cluster-nightly` | Run the full nightly/manual cluster matrix |
+| `make test-e2e-coverage` | Write the tiered E2E coverage report |
+| `make ci` | Run lint, test, image, and both PR end-to-end checks in order |
 | `make clean` | Remove `.cache`, including downloaded test tools |
 
 `make test` does not require Docker. On the first run, it downloads the pinned
 Bats and etcd test dependencies into `.cache`. Lint tools are also downloaded
 there on demand.
 
-`make test-image` and `make test-e2e` require Docker. Initialize submodules
-before running the image or end-to-end checks:
+`make test-image` and the end-to-end targets require Docker. Initialize
+submodules before running the image or end-to-end checks:
 
 ```sh
 git submodule update --init --recursive
@@ -43,26 +168,47 @@ sh tests/e2e/run.sh collect              # refresh evidence
 sh tests/e2e/run.sh down                 # remove only this run's resources
 ```
 
-`drive` accepts `initial-issuance` (or `issuance`), `renewal`,
-`deploy-recovery` (or `recovery`), and `all` (the default). It never tears the
-environment down. `up` and `down` are explicit, and only one run is active at
-a time.
+`drive` accepts `issuance` (`first-issuance`, `initial-issuance`),
+`domain-expansion` (`domain-change`), `renewal`, `keep` (`keep-noop`),
+`restart-process` (`process-restart`), `recreate-preserve` (`recreate`,
+`volume-preserve`), `reinit-volumes` (`reinit`, `volume-reinit`), `recovery`
+(`deploy-recovery`), and `all` (the default). `drive all` runs issuance, domain
+expansion, renewal, keep, process restart, volume-preserving recreate,
+volume-deleting reinitialization, and deploy-only recovery in dependency order.
+`drive` never tears the environment down. `up` and `down` are explicit, and
+only one run is active at a time. Run `recovery` last in a shared run because it
+stops Pebble and challtestsrv.
+
+The persistence features distinguish real restart semantics:
+
+- `keep` runs a real Cycle with a non-due threshold, blank ACME settings, and
+  the read-only Admin key; it requires no ACME call, no SSL write, and unchanged
+  serving fingerprints, issued copy, SSL `update_time`, and lock.
+- `restart-process` uses `docker compose restart` and requires container IDs,
+  volumes, and state to survive a keep Cycle before a forced DNS-01 renewal
+  replaces the Certificate.
+- `recreate-preserve` uses `docker compose up -d --force-recreate`; container
+  IDs change while volumes and state survive, followed by a forced renewal.
+- `reinit-volumes` deletes volumes and proves the next Cycle is a fresh first
+  issuance, not recovery.
+- `domain-expansion` adds a second name to a one-name Domain set and proves one
+  SSL resource carries both SNIs.
 
 Each run gets its own Compose project and evidence directory under
 `.e2e-evidence/<run-id>/`. Evidence includes Cycle logs and exit codes,
 serving Certificates and fingerprints, issued-copy metadata, lock state,
-doctor output, Compose/etcd/APISIX state, and a manifest. Private key
-material is redacted or removed. `down` keeps the evidence, and `make clean`
-only removes `.cache`, so it cannot delete evidence. CI publishes a selected,
-rescanned evidence copy only when its security record is clean, and uploads
-that published artifact whether the end-to-end job passes or fails; test
-failure evidence is retained only when that scan is clean.
+doctor output, Compose/etcd/APISIX state, persistence results, and a manifest.
+Private key material is redacted or removed. `down` keeps the evidence, and
+`make clean` only removes `.cache`, so it cannot delete evidence. CI publishes
+a selected, rescanned evidence copy only when its security record is clean, and
+uploads that published artifact whether the end-to-end job passes or fails;
+test failure evidence is retained only when that scan is clean.
 
-Host ports can be overridden per run with `CW_E2E_PEBBLE_PORT`,
-`CW_E2E_PEBBLE_MGMT_PORT`, `CW_E2E_CHALLTESTSRV_DNS_PORT`,
-`CW_E2E_CHALLTESTSRV_HTTP_PORT`, `CW_E2E_ETCD_PORT`,
-`CW_E2E_APISIX_ADMIN_PORT`, and `CW_E2E_APISIX_SSL_PORT`. Every published
-test port binds loopback `127.0.0.1`.
+Single-Node host ports can be overridden per run with
+`CW_E2E_PEBBLE_PORT`, `CW_E2E_PEBBLE_MGMT_PORT`,
+`CW_E2E_CHALLTESTSRV_DNS_PORT`, `CW_E2E_CHALLTESTSRV_HTTP_PORT`,
+`CW_E2E_ETCD_PORT`, `CW_E2E_APISIX_ADMIN_PORT`, and `CW_E2E_APISIX_SSL_PORT`.
+Every published test port binds loopback `127.0.0.1`.
 
 ### Three-Node cluster end-to-end
 
@@ -85,14 +231,17 @@ sh tests/e2e/cluster/run.sh collect
 sh tests/e2e/cluster/run.sh down
 ```
 
-`drive` accepts `contention` (`concurrent-contention`), `keep`
-(`cluster-keep`), `issuance` (`first-issuance`), `contexts`, `renewal`
+`drive` accepts `contention` (`concurrent-contention`,
+`concurrent-cycles`), `keep` (`cluster-keep`), `issuance` (`first-issuance`,
+`initial-issuance`), `contexts` (`context-cycles`), `renewal`
 (`cluster-renewal`), `propagation` (`three-apisix-propagation`),
-`etcd-one-member-down` (PR-safe), `etcd-quorum-loss`, `etcd-rolling-restart`,
-`etcd-quorum-nightly`, and `all` (the default). The PR path runs contention,
-keep, contexts, renewal, propagation, and the one-member quorum check; quorum
-loss and rolling restart are nightly/manual scenarios with per-scenario
-`.meta` tier files. Evidence is written under
+`domain-expansion` (`domain-change`), `apisix-failure`, `ca-dns-failure`,
+`failure-recovery` (both failure scenarios), `etcd-one-member-down`,
+`etcd-quorum-loss`, `etcd-rolling-restart`, `etcd-quorum-nightly`,
+`restart-matrix`, and `all` (the default). The PR path runs contention, keep,
+contexts, renewal, propagation, and the one-member quorum check; quorum loss,
+rolling restart, failure recovery, restart modes, and the manual scenarios stay
+in the nightly/manual tier. Evidence is written under
 `.e2e-evidence/cluster-<run-id>/` with per-Node Cycle logs and exit codes,
 per-APISIX serving Certificates and fingerprints, shared etcd
 membership/issued-copy/lock metadata, scenario role/result records, doctor
@@ -100,13 +249,81 @@ output, and a manifest marked `simulation: true`. Private key material is
 redacted or removed before the manifest is written. `down` removes only the
 run's own Compose project and keeps the evidence.
 
-Issue #20 adds reusable interruption/recovery scenarios under
-`tests/e2e/cluster/scenarios/`. They use only external fault injection
-(detached `docker compose run`, `docker kill`, Admin keys, and a test-only
-Admin proxy) to prove SIGTERM lock release, SIGKILL lease survival,
-cross-Node deploy-only recovery, pre-issued-copy failure, and post-APISIX
-write convergence without duplicate issuance. Run one with
-`sh tests/e2e/cluster/run.sh scenario <name>` or all with `scenario all`.
+Cluster host ports can be overridden with `CW_E2E_ETCD1_PORT`,
+`CW_E2E_ETCD2_PORT`, `CW_E2E_ETCD3_PORT`, `CW_E2E_APISIX1_ADMIN_PORT`,
+`CW_E2E_APISIX2_ADMIN_PORT`, `CW_E2E_APISIX3_ADMIN_PORT`,
+`CW_E2E_APISIX1_SSL_PORT`, `CW_E2E_APISIX2_SSL_PORT`,
+`CW_E2E_APISIX3_SSL_PORT`, plus the shared Pebble and challtestsrv variables.
+The isolated single-Node and cluster port blocks live in
+[`docs/verification/README.md`](docs/verification/README.md).
+
+#### Cluster interruption and recovery scenarios
+
+The cluster harness also provides nightly/manual scenarios for interruption and
+dependency failure. They use only external fault injection (detached
+`docker compose run`, `docker kill`, Compose lifecycle actions, Admin keys, and
+a test-only Admin proxy) to prove SIGTERM lock release, SIGKILL lease survival,
+cross-Node deploy-only recovery, pre-issued-copy failure, post-APISIX-write
+convergence, APISIX/CA/DNS failure recovery, and restart modes without
+duplicate issuance or test-only product hooks.
+
+```sh
+sh tests/e2e/cluster/run.sh scenario <name>    # one scenario
+sh tests/e2e/cluster/run.sh scenario nightly   # non-manual scenarios only
+sh tests/e2e/cluster/run.sh scenario manual    # manual scenarios only
+sh tests/e2e/cluster/run.sh scenario all       # every scenario
+```
+
 `scenarios/metadata.json` records nightly/manual tier, timeout, and timing
-sensitivity for the #23 matrix; all are non-PR and there is no competing
-nightly workflow.
+sensitivity. `post-apisix-pre-lock-release` is timing-sensitive and therefore
+manual; scheduled runs leave it `unverified`. The restart matrix has five modes:
+`cluster-restart-process`, `cluster-recreate-preserve`,
+`cluster-restart-simultaneous`, `cluster-restart-ordered`, and
+`cluster-reinit-volumes`. See
+[`tests/e2e/cluster/README.md`](tests/e2e/cluster/README.md) and
+[`tests/e2e/cluster/scenarios/README.md`](tests/e2e/cluster/scenarios/README.md)
+for scenario contracts and evidence layout.
+
+### Nightly/manual matrix and coverage
+
+The unified `.github/workflows/e2e-nightly.yml` runs on a schedule and on
+`workflow_dispatch`. It runs Bats, single-Node E2E, the #18-#21 cluster failure
+matrix, the #23 restart matrix, and the #14 follow-up domain-expansion
+scenario, then uploads per-tier evidence and a coverage report when the
+security scan is clean. Scheduled runs exclude the timing-sensitive manual
+scenario and leave it `unverified`; a manual dispatch with `tier=manual`
+includes it. This is the only nightly/manual workflow.
+
+Local equivalents:
+
+```sh
+make test-e2e-cluster-nightly   # full #18-#23 cluster matrix; manual included by default
+make test-e2e-cluster-restart   # #23 restart matrix only
+make test-e2e-coverage          # coverage.json + coverage.md
+```
+
+`make test-e2e-cluster-nightly` sets `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` unless
+overridden; set it to `0` to reproduce the scheduled selection.
+`make test-e2e-coverage` writes `.e2e-evidence/coverage/coverage.json` and
+`coverage.md`. The report separates Bats, single Node, single-host cluster
+simulation, real three-host, and Cloudflare/Let's Encrypt staging. Unexecuted
+entries are `unverified`, never `passed`; PR and nightly/manual tiers are listed
+separately with duration and timeout. A tier or scenario with a failed test,
+failed final cleanup manifest, or non-clean private-key scan gates the report
+as `failed`.
+
+## Verification skill and feature map
+
+The canonical agent entry point is
+[`.agents/skills/certwarden-verification/SKILL.md`](.agents/skills/certwarden-verification/SKILL.md).
+The repository feature map, feature documents, coverage matrix, and evidence
+rules live in [`docs/verification/README.md`](docs/verification/README.md).
+The harness contracts live in [`tests/e2e/README.md`](tests/e2e/README.md) and
+[`tests/e2e/cluster/README.md`](tests/e2e/cluster/README.md).
+
+The skill and harnesses prove the single-Node and single-host cluster
+simulation columns only. They do **not** prove a real three-host deployment,
+host networking, host failure, Cloudflare DNS, public DNS propagation, or
+Let's Encrypt staging. Real three-host verification remains blocked until a
+production cluster deployment definition exists; Cloudflare and Let's Encrypt
+staging remain a separate manual gate.

@@ -11,7 +11,7 @@ _cw_deploy_decimal_normalize() {
 
 _cw_deploy_admin_timeout_value() {
   _cw_deploy_timeout=$(_cw_deploy_decimal_normalize \
-    "${APISIX_ADMIN_TIMEOUT_SECONDS:-10}") || return 2
+    "${CERTWARDEN_APISIX_ADMIN_TIMEOUT_SECONDS:-10}") || return 2
   [ "$_cw_deploy_timeout" -gt 0 ] || return 2
   printf '%s\n' "$_cw_deploy_timeout"
 }
@@ -22,7 +22,7 @@ cw_deploy_before_write() {
 }
 
 _cw_deploy_admin_get() {
-  if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
+  if [ -z "${CERTWARDEN_APISIX_ADMIN_URL:-}" ] || [ -z "${CERTWARDEN_APISIX_ADMIN_KEY:-}" ]; then
     return 2
   fi
   _cw_deploy_admin_timeout=$(_cw_deploy_admin_timeout_value) || return 2
@@ -30,10 +30,10 @@ _cw_deploy_admin_get() {
   _cw_deploy_admin_code=$(curl --silent --show-error \
     --connect-timeout "$_cw_deploy_admin_timeout" \
     --max-time "$_cw_deploy_admin_timeout" \
-    --header "X-API-KEY: $APISIX_ADMIN_KEY" \
+    --header "X-API-KEY: $CERTWARDEN_APISIX_ADMIN_KEY" \
     --output "$_cw_deploy_admin_body" \
     --write-out '%{http_code}' \
-    "$APISIX_ADMIN_URL" 2> /dev/null) || {
+    "$CERTWARDEN_APISIX_ADMIN_URL" 2> /dev/null) || {
       rm -f "$_cw_deploy_admin_body"
       return 2
     }
@@ -93,7 +93,7 @@ _cw_now_epoch() {
 }
 
 _cw_deploy_ssl_id() {
-  _cw_deploy_ssl_url=${APISIX_ADMIN_URL:-}
+  _cw_deploy_ssl_url=${CERTWARDEN_APISIX_ADMIN_URL:-}
   case $_cw_deploy_ssl_url in
     '' | *[?#]* | */) return 2 ;;
     */ssls/*) ;;
@@ -107,7 +107,7 @@ _cw_deploy_ssl_id() {
 }
 
 _cw_deploy_etcd_get() {
-  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+  if [ -z "${CERTWARDEN_ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
   timeout 5s env \
@@ -117,14 +117,14 @@ _cw_deploy_etcd_get() {
     -u ETCDCTL_KEY \
     -u ETCDCTL_AUTH_JWT_TOKEN \
     etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     get "$1" --write-out=json 2> /dev/null
 }
 
 _cw_deploy_etcd_put() {
-  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+  if [ -z "${CERTWARDEN_ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
   printf '%s' "$2" | timeout 5s env \
@@ -134,7 +134,7 @@ _cw_deploy_etcd_put() {
     -u ETCDCTL_KEY \
     -u ETCDCTL_AUTH_JWT_TOKEN \
     etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     put "$1" > /dev/null 2>&1
@@ -145,7 +145,7 @@ _cw_deploy_etcd_quote() {
 }
 
 _cw_deploy_etcd_txn() {
-  if [ -z "${ETCD_ENDPOINTS:-}" ]; then
+  if [ -z "${CERTWARDEN_ETCD_ENDPOINTS:-}" ]; then
     return 2
   fi
   printf '%s' "$1" | timeout 5s env \
@@ -155,7 +155,7 @@ _cw_deploy_etcd_txn() {
     -u ETCDCTL_KEY \
     -u ETCDCTL_AUTH_JWT_TOKEN \
     etcdctl \
-    --endpoints="$ETCD_ENDPOINTS" \
+    --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
     --dial-timeout=1s \
     --command-timeout=4s \
     txn --write-out=json 2> /dev/null
@@ -227,7 +227,7 @@ _cw_deploy_issued_load() {
 
 _cw_deploy_threshold_seconds() {
   _cw_deploy_threshold_days=$(_cw_deploy_decimal_normalize \
-    "${RENEW_THRESHOLD_DAYS:-30}") || return 2
+    "${CERTWARDEN_RENEW_THRESHOLD_DAYS:-30}") || return 2
   printf '%s\n' "$((_cw_deploy_threshold_days * 86400))"
 }
 
@@ -403,7 +403,7 @@ _cw_deploy_issued_deploy() {
 }
 
 _cw_deploy_sni_json() {
-  _cw_deploy_domains=${DOMAINS:-}
+  _cw_deploy_domains=${CERTWARDEN_DOMAINS:-}
   case $_cw_deploy_domains in
     *'
 '*) return 2 ;;
@@ -412,7 +412,7 @@ _cw_deploy_sni_json() {
   [ -n "$_cw_deploy_domains_trimmed" ] || return 2
   _cw_deploy_domains_json=$(_cw_list_to_json "$_cw_deploy_domains") || return 2
 
-  _cw_deploy_snis=${APISIX_SNIS:-}
+  _cw_deploy_snis=${CERTWARDEN_APISIX_SNIS:-}
   case $_cw_deploy_snis in
     *'
 '*) return 2 ;;
@@ -426,7 +426,7 @@ _cw_deploy_sni_json() {
 }
 
 _cw_deploy_admin_put_json() {
-  if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
+  if [ -z "${CERTWARDEN_APISIX_ADMIN_URL:-}" ] || [ -z "${CERTWARDEN_APISIX_ADMIN_KEY:-}" ]; then
     return 2
   fi
   _cw_deploy_put_timeout=$(_cw_deploy_admin_timeout_value) || return 2
@@ -447,12 +447,12 @@ _cw_deploy_admin_put_json() {
     --request PUT \
     --connect-timeout "$_cw_deploy_put_timeout" \
     --max-time "$_cw_deploy_put_timeout" \
-    --header "X-API-KEY: $APISIX_ADMIN_KEY" \
+    --header "X-API-KEY: $CERTWARDEN_APISIX_ADMIN_KEY" \
     --header 'Content-Type: application/json' \
     --data-binary "@$_cw_deploy_put_body_file" \
     --output "$_cw_deploy_put_response_file" \
     --write-out '%{http_code}' \
-    "$APISIX_ADMIN_URL" 2> /dev/null) || _cw_deploy_put_rc=$?
+    "$CERTWARDEN_APISIX_ADMIN_URL" 2> /dev/null) || _cw_deploy_put_rc=$?
   rm -f "$_cw_deploy_put_body_file" "$_cw_deploy_put_response_file"
   if [ "$_cw_deploy_put_rc" -ne 0 ]; then
     return 2
@@ -489,7 +489,7 @@ cw_deploy_publish() {
   if [ "$#" -eq 4 ] && { [ -z "$3" ] || [ -z "$4" ]; }; then
     return 2
   fi
-  if [ -z "${APISIX_ADMIN_URL:-}" ] || [ -z "${APISIX_ADMIN_KEY:-}" ]; then
+  if [ -z "${CERTWARDEN_APISIX_ADMIN_URL:-}" ] || [ -z "${CERTWARDEN_APISIX_ADMIN_KEY:-}" ]; then
     return 2
   fi
   _cw_deploy_admin_timeout_value > /dev/null || return 2
