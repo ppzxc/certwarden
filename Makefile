@@ -69,7 +69,7 @@ test-e2e-coverage:
 	sh tests/e2e/coverage.sh
 
 .PHONY: test-e2e-full
-test-e2e-full:
+test-e2e-full: $(BATS)
 	@set +e; \
 	first_failure=0; \
 	record_failure() { \
@@ -79,14 +79,38 @@ test-e2e-full:
 	}; \
 	sh scripts/lint.sh; \
 	record_failure $$?; \
-	$(MAKE) test; \
-	test_rc=$$?; \
+	test_rc=0; \
+	sh tests/skeleton.sh || test_rc=$$?; \
+	if [ "$$test_rc" -eq 0 ]; then \
+		sh tests/node_template.sh || test_rc=$$?; \
+	fi; \
+	if [ "$$test_rc" -eq 0 ]; then \
+		sh tests/cluster_topology.sh || test_rc=$$?; \
+	fi; \
+	if [ "$$test_rc" -eq 0 ]; then \
+		sh tests/cluster_scenarios.sh || test_rc=$$?; \
+	fi; \
+	if [ "$$test_rc" -eq 0 ]; then \
+		sh tests/etcd_checksum_gate.sh || test_rc=$$?; \
+	fi; \
+	if [ "$$test_rc" -eq 0 ]; then \
+		sh tests/makefile.sh || test_rc=$$?; \
+	fi; \
+	if [ "$$test_rc" -eq 0 ]; then \
+		$(BATS) tests/*.bats || test_rc=$$?; \
+	fi; \
 	record_failure $$test_rc; \
 	mkdir -p .e2e-evidence; \
 	if [ "$$test_rc" -eq 0 ]; then bats_result=success; else bats_result=failure; fi; \
-	printf '{"result":"%s","tier":"bats"}\n' "$$bats_result" \
-		> .e2e-evidence/bats-result.json; \
-	record_failure $$?; \
+	bats_result_file=$$(mktemp .e2e-evidence/bats-result.XXXXXX.json); \
+	bats_result_rc=$$?; \
+	record_failure $$bats_result_rc; \
+	if [ "$$bats_result_rc" -eq 0 ]; then \
+		printf '{"result":"%s","tier":"bats"}\n' "$$bats_result" \
+			> "$$bats_result_file"; \
+		record_failure $$?; \
+	fi; \
+	single_run=; \
 	CW_E2E_PEBBLE_PORT=46400 \
 	CW_E2E_PEBBLE_MGMT_PORT=46401 \
 	CW_E2E_CHALLTESTSRV_DNS_PORT=48453 \
@@ -96,6 +120,10 @@ test-e2e-full:
 	CW_E2E_APISIX_SSL_PORT=49843 \
 	sh tests/e2e/run.sh all; \
 	record_failure $$?; \
+	if [ -f .e2e-evidence/current ]; then \
+		single_run=$$(cat .e2e-evidence/current); \
+	fi; \
+	cluster_run=; \
 	CW_E2E_NIGHTLY_INCLUDE_MANUAL=1 \
 	CW_E2E_PEBBLE_PORT=35000 \
 	CW_E2E_PEBBLE_MGMT_PORT=36000 \
@@ -112,9 +140,18 @@ test-e2e-full:
 	CW_E2E_APISIX3_SSL_PORT=40345 \
 	sh tests/e2e/cluster/run.sh nightly; \
 	record_failure $$?; \
-	sh tests/e2e/coverage.sh \
-		--bats-result .e2e-evidence/bats-result.json \
+	if [ -f .e2e-evidence/cluster-current ]; then \
+		cluster_run=$$(cat .e2e-evidence/cluster-current); \
+	fi; \
+	set -- --bats-result "$$bats_result_file" \
 		--require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual; \
+	if [ -n "$$single_run" ]; then \
+		set -- "$$@" --single-run "$$single_run"; \
+	fi; \
+	if [ -n "$$cluster_run" ]; then \
+		set -- "$$@" --cluster-run "$$cluster_run"; \
+	fi; \
+	sh tests/e2e/coverage.sh "$$@"; \
 	record_failure $$?; \
 	exit $$first_failure
 

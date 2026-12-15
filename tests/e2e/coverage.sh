@@ -934,7 +934,7 @@ jq -n \
         },
         scenarios: $all
       }
-  ' > "$output_dir/coverage.json"
+  ' > "$tmp/coverage.json"
 
 {
   printf '# E2E coverage report\n\n'
@@ -957,11 +957,11 @@ jq -n \
       "| Single-host cluster simulation | \(.single_host_cluster_simulation.result != "unverified") | \(.single_host_cluster_simulation.result) | \(.single_host_cluster_simulation.run // "-") |",
       "| Real 3-host | false | unverified | \(.real_3_host.reason) |",
       "| Cloudflare / Let'\''s Encrypt staging | false | unverified | \(.cloudflare_le_staging.reason) |"
-  ' "$output_dir/coverage.json"
+  ' "$tmp/coverage.json"
   jq -r '"Private-key scans: single Node **\(.security.single_node.private_key_scan)** (rc \(.security.single_node.private_key_scan_rc)), cluster **\(.security.single_host_cluster_simulation.private_key_scan)** (rc \(.security.single_host_cluster_simulation.private_key_scan_rc))."' \
-    "$output_dir/coverage.json"
+    "$tmp/coverage.json"
   jq -r '"Run completion: single **\(.runs.single_node.manifest_result)** (complete \(.runs.single_node.complete), job \(.workflow.single_node_result.result)), cluster **\(.runs.single_host_cluster_simulation.manifest_result)** (complete \(.runs.single_host_cluster_simulation.complete), job \(.workflow.cluster_result.result)); nightly generator **\(.workflow.nightly_result.result)**."' \
-    "$output_dir/coverage.json"
+    "$tmp/coverage.json"
   printf '\n'
 
   printf '## Required execution scopes\n\n'
@@ -973,7 +973,7 @@ jq -n \
     jq -r '.execution as $execution
       | $execution.required_executed[] as $scope
       | "| \($scope) | \($execution.scopes[$scope]) |"' \
-      "$output_dir/coverage.json"
+      "$tmp/coverage.json"
     printf '\n'
   fi
 
@@ -981,14 +981,14 @@ jq -n \
   printf '| Scenario | Issue | Layer | Entry point | Result | Duration (s) | Timeout (s) | Evidence |\n'
   printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
   jq -r '.scenarios[] | select(.tier == "pr") |
-    "| \(.name) | \(.issue) | \(.layer) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$output_dir/coverage.json"
+    "| \(.name) | \(.issue) | \(.layer) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$tmp/coverage.json"
   printf '\n'
 
   printf '## Nightly / manual tier scenarios\n\n'
   printf '| Scenario | Issue | Tier | Entry point | Result | Duration (s) | Timeout (s) | Evidence |\n'
   printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
   jq -r '.scenarios[] | select(.tier == "nightly" or .tier == "manual") |
-    "| \(.name) | \(.issue) | \(.tier) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$output_dir/coverage.json"
+    "| \(.name) | \(.issue) | \(.tier) | \(.entrypoint) | \(.result) | \(.duration_seconds // "-") | \(.timeout_seconds // "-") | \(.evidence // "-") |"' "$tmp/coverage.json"
   printf '\n'
 
   printf '## Coverage matrix\n\n'
@@ -1005,13 +1005,12 @@ jq -n \
     + (if .layer == "single-node" then .result else "unverified" end)
     + " | "
     + (if .layer == "single-host-cluster-simulation" then .result else "unverified" end)
-    + " | unverified | unverified |"' "$output_dir/coverage.json"
+    + " | unverified | unverified |"' "$tmp/coverage.json"
   printf '\n'
-} > "$output_dir/coverage.md"
+} > "$tmp/coverage.md"
 
-printf 'coverage report: %s\n' "$output_dir/coverage.json"
-printf 'coverage summary: %s\n' "$output_dir/coverage.md"
-
+gate_rc=0
+gate_message=
 if jq -e '
   ([.tiers.bats.result, .tiers.single_node.result,
     .tiers.single_host_cluster_simulation.result,
@@ -1030,14 +1029,23 @@ if jq -e '
     and .workflow.cluster_result.result != "success")
   or (.workflow.nightly_result.present
     and .workflow.nightly_result.result != "success")
-' "$output_dir/coverage.json" > /dev/null; then
-  printf 'coverage: one or more tiers failed\n' >&2
-  exit 1
+' "$tmp/coverage.json" > /dev/null; then
+  gate_rc=1
+  gate_message='coverage: one or more tiers failed'
+fi
+if [ "$gate_rc" -eq 0 ] && [ -n "$required_executed" ] && jq -e '
+  [.execution.scopes[]] | any(. == "failed")
+' "$tmp/coverage.json" > /dev/null; then
+  gate_rc=1
+  gate_message='coverage: one or more required execution scopes failed'
 fi
 
-if [ -n "$required_executed" ] && jq -e '
-  [.execution.scopes[]] | any(. == "failed")
-' "$output_dir/coverage.json" > /dev/null; then
-  printf 'coverage: one or more required execution scopes failed\n' >&2
+cat "$tmp/coverage.json" > "$output_dir/coverage.json"
+cat "$tmp/coverage.md" > "$output_dir/coverage.md"
+printf 'coverage report: %s\n' "$output_dir/coverage.json"
+printf 'coverage summary: %s\n' "$output_dir/coverage.md"
+
+if [ "$gate_rc" -ne 0 ]; then
+  printf '%s\n' "$gate_message" >&2
   exit 1
 fi

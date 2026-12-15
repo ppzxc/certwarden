@@ -302,7 +302,7 @@ For the complete local in-scope matrix, run:
 ```sh
 make test-e2e-full
 cat .e2e-evidence/coverage/coverage.md
-jq .e2e-evidence/coverage/coverage.json
+jq . .e2e-evidence/coverage/coverage.json
 ```
 
 `make test-e2e-full` runs lint, contract/Bats tests, single-Node E2E, cluster

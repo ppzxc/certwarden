@@ -306,7 +306,7 @@ make test-e2e-coverage          # coverage.json + coverage.md
 `make test-e2e-full` runs lint, the contract/Bats suite, the single-Node
 one-shot E2E with its isolated port block, the cluster nightly one-shot E2E
 with manual scenarios included and its isolated port block, and strict
-coverage. It records the Bats result in `.e2e-evidence/bats-result.json`. If a
+coverage. It records a Bats result JSON under `.e2e-evidence/`. If a
 layer fails, the target still runs the remaining layers and writes the
 coverage report, then exits non-zero. The target is not part of `make ci`.
 

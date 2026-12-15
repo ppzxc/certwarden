@@ -3,6 +3,14 @@ set -eu
 
 # Keep the outer make's flags and jobserver out of the fixture makes.
 unset MAKEFLAGS MFLAGS MAKELEVEL
+unset CW_E2E_NIGHTLY_INCLUDE_MANUAL \
+  CW_E2E_PEBBLE_PORT CW_E2E_PEBBLE_MGMT_PORT \
+  CW_E2E_CHALLTESTSRV_DNS_PORT CW_E2E_CHALLTESTSRV_HTTP_PORT \
+  CW_E2E_ETCD_PORT CW_E2E_APISIX_ADMIN_PORT CW_E2E_APISIX_SSL_PORT \
+  CW_E2E_ETCD1_PORT CW_E2E_ETCD2_PORT CW_E2E_ETCD3_PORT \
+  CW_E2E_APISIX1_ADMIN_PORT CW_E2E_APISIX2_ADMIN_PORT \
+  CW_E2E_APISIX3_ADMIN_PORT CW_E2E_APISIX1_SSL_PORT \
+  CW_E2E_APISIX2_SSL_PORT CW_E2E_APISIX3_SSL_PORT
 
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -44,6 +52,19 @@ printf '\n' >> "$MAKEFILE_TEST_LOG"
 if [ "${MAKEFILE_TEST_SLOW:-}" = "${0##*/}" ]; then
   sleep 1
 fi
+mkdir -p "$PWD/.e2e-evidence"
+case "${0##*/} $*" in
+  "run.sh all")
+    mkdir -p "$PWD/.e2e-evidence/single-stub-run"
+    printf '%s\n' "$PWD/.e2e-evidence/single-stub-run" \
+      > "$PWD/.e2e-evidence/current"
+    ;;
+  "run.sh nightly")
+    mkdir -p "$PWD/.e2e-evidence/cluster-stub-run"
+    printf '%s\n' "$PWD/.e2e-evidence/cluster-stub-run" \
+      > "$PWD/.e2e-evidence/cluster-current"
+    ;;
+esac
 if [ "${MAKEFILE_TEST_FAIL:-}" = "${0##*/}" ]; then
   exit 1
 fi
@@ -173,7 +194,31 @@ cw_detail_block() {
   ' "$MAKEFILE_TEST_DETAIL_LOG"
 }
 
-full_coverage_cmd='coverage.sh --bats-result .e2e-evidence/bats-result.json --require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual'
+reset_full_evidence() {
+  rm -rf "$tmp/.e2e-evidence"
+}
+
+expect_full_coverage_line() {
+  _expect_expected_bats_result=$1
+  _expect_bats_files=$(find "$tmp/.e2e-evidence" -maxdepth 1 \
+    -name 'bats-result.*.json' -print 2> /dev/null | sort)
+  _expect_bats_count=$(printf '%s\n' "$_expect_bats_files" | sed '/^$/d' | wc -l |
+    tr -d '[:space:]')
+  [ "$_expect_bats_count" -eq 1 ] ||
+    fail "make test-e2e-full did not create exactly one Bats result file"
+  [ "$(cat "$_expect_bats_files")" = \
+    "{\"result\":\"$_expect_expected_bats_result\",\"tier\":\"bats\"}" ] ||
+    fail "make test-e2e-full recorded unexpected Bats result"
+  _expect_bats_relative=.e2e-evidence/$(basename "$_expect_bats_files")
+  cat > "$tmp/full-coverage.expected" << EOF
+coverage.sh --bats-result $_expect_bats_relative --require-executed bats,single-node,cluster-pr,cluster-nightly,cluster-manual --single-run $tmp/.e2e-evidence/single-stub-run --cluster-run $tmp/.e2e-evidence/cluster-stub-run
+EOF
+  tail -n 1 "$MAKEFILE_TEST_LOG" > "$tmp/full-coverage.actual"
+  diff -u "$tmp/full-coverage.expected" "$tmp/full-coverage.actual" \
+    > "$tmp/full-coverage.diff" ||
+    fail "make test-e2e-full did not pin runs and Bats result to coverage"
+}
+
 cat > "$tmp/single-detail.expected" << 'EOF'
 run.sh all
 CW_E2E_NIGHTLY_INCLUDE_MANUAL=unset
@@ -215,18 +260,33 @@ CW_E2E_APISIX2_SSL_PORT=40344
 CW_E2E_APISIX3_SSL_PORT=40345
 EOF
 
+reset_full_evidence
+: > "$MAKEFILE_TEST_LOG"
+make -C "$tmp" -n test-e2e-full > "$tmp/full-dry-run.out" 2>&1 ||
+  fail "make -n test-e2e-full failed"
+[ ! -s "$MAKEFILE_TEST_LOG" ] ||
+  fail "make -n test-e2e-full executed a command"
+[ ! -e "$tmp/.e2e-evidence" ] ||
+  fail "make -n test-e2e-full wrote evidence"
+grep -q 'sh tests/e2e/run.sh all' "$tmp/full-dry-run.out" ||
+  fail "make -n test-e2e-full did not show the single-Node command"
+grep -q 'sh tests/e2e/cluster/run.sh nightly' "$tmp/full-dry-run.out" ||
+  fail "make -n test-e2e-full did not show the cluster command"
+
 export MAKEFILE_TEST_DETAIL_LOG="$tmp/full.detail"
+reset_full_evidence
 : > "$MAKEFILE_TEST_LOG"
 : > "$MAKEFILE_TEST_DETAIL_LOG"
-printf '%s\n' 'lint.sh' "$test_sequence" 'run.sh all' 'run.sh nightly' \
-  "$full_coverage_cmd" > "$tmp/full.expected"
 make -C "$tmp" test-e2e-full > "$tmp/full.out" 2>&1 ||
   fail "make test-e2e-full failed"
-diff -u "$tmp/full.expected" "$MAKEFILE_TEST_LOG" > "$tmp/full.diff" ||
+printf '%s\n' 'lint.sh' "$test_sequence" 'run.sh all' 'run.sh nightly' \
+  > "$tmp/full-head.expected"
+prefix_lines=$(wc -l < "$tmp/full-head.expected" | tr -d '[:space:]')
+head -n "$prefix_lines" "$MAKEFILE_TEST_LOG" > "$tmp/full-head.actual"
+diff -u "$tmp/full-head.expected" "$tmp/full-head.actual" \
+  > "$tmp/full-head.diff" ||
   fail "make test-e2e-full ran an unexpected command sequence"
-[ "$(cat "$tmp/.e2e-evidence/bats-result.json")" = \
-  '{"result":"success","tier":"bats"}' ] ||
-  fail "make test-e2e-full did not record Bats success"
+expect_full_coverage_line success
 cw_detail_block 'run.sh all' > "$tmp/single-detail.actual"
 diff -u "$tmp/single-detail.expected" "$tmp/single-detail.actual" \
   > "$tmp/single-detail.diff" ||
@@ -236,40 +296,38 @@ diff -u "$tmp/cluster-detail.expected" "$tmp/cluster-detail.actual" \
   > "$tmp/cluster-detail.diff" ||
   fail "make test-e2e-full did not use the cluster port block or manual inclusion"
 
+reset_full_evidence
 : > "$MAKEFILE_TEST_LOG"
-printf '%s\n' 'lint.sh' "$test_sequence" 'run.sh all' 'run.sh nightly' \
-  "$full_coverage_cmd" > "$tmp/full-lint-failure.expected"
 if MAKEFILE_TEST_FAIL=lint.sh make -C "$tmp" test-e2e-full \
   > "$tmp/full-lint-failure.out" 2>&1; then
   fail "make test-e2e-full succeeded after a lint failure"
 fi
-diff -u "$tmp/full-lint-failure.expected" "$MAKEFILE_TEST_LOG" \
+head -n "$prefix_lines" "$MAKEFILE_TEST_LOG" \
+  > "$tmp/full-lint-failure.actual"
+diff -u "$tmp/full-head.expected" "$tmp/full-lint-failure.actual" \
   > "$tmp/full-lint-failure.diff" ||
   fail "make test-e2e-full did not continue after a lint failure"
-[ "$(cat "$tmp/.e2e-evidence/bats-result.json")" = \
-  '{"result":"success","tier":"bats"}' ] ||
-  fail "make test-e2e-full recorded Bats failure after a lint failure"
+expect_full_coverage_line success
 
+reset_full_evidence
 : > "$MAKEFILE_TEST_LOG"
+if MAKEFILE_TEST_FAIL=skeleton.sh make -C "$tmp" test-e2e-full \
+  > "$tmp/full-test-failure.out" 2>&1; then
+  fail "make test-e2e-full succeeded after a test failure"
+fi
 cat > "$tmp/full-test-failure.expected" << 'EOF'
 lint.sh
 skeleton.sh
 run.sh all
 run.sh nightly
 EOF
-printf '%s\n' "$full_coverage_cmd" >> "$tmp/full-test-failure.expected"
-if MAKEFILE_TEST_FAIL=skeleton.sh make -C "$tmp" test-e2e-full \
-  > "$tmp/full-test-failure.out" 2>&1; then
-  fail "make test-e2e-full succeeded after a test failure"
-fi
-diff -u "$tmp/full-test-failure.expected" "$MAKEFILE_TEST_LOG" \
+head -n 4 "$MAKEFILE_TEST_LOG" > "$tmp/full-test-failure.actual"
+diff -u "$tmp/full-test-failure.expected" "$tmp/full-test-failure.actual" \
   > "$tmp/full-test-failure.diff" ||
   fail "make test-e2e-full did not continue after a test failure"
-[ "$(cat "$tmp/.e2e-evidence/bats-result.json")" = \
-  '{"result":"failure","tier":"bats"}' ] ||
-  fail "make test-e2e-full did not record Bats failure after a test failure"
+expect_full_coverage_line failure
 unset MAKEFILE_TEST_DETAIL_LOG
-rm -rf "$tmp/.e2e-evidence"
+reset_full_evidence
 
 : > "$MAKEFILE_TEST_LOG"
 printf 'lint.sh\n' > "$tmp/ci-failure.expected"

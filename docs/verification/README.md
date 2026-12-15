@@ -224,9 +224,15 @@ failures are not published.
 `make test-e2e-full` is the local full-matrix entry point. It runs lint,
 contract/Bats tests, single-Node E2E, cluster nightly E2E with manual
 scenarios included, and strict coverage requiring all five scopes. It uses
-the isolated port block for each E2E layer and preserves evidence. When a layer
-fails, the target continues through the remaining layers, writes the coverage
-report, and exits non-zero. It is not part of `make ci`.
+the isolated port block for each E2E layer and preserves evidence. The target
+captures the run directories created by its own E2E layers and passes them to
+the coverage CLI. When a layer fails, the target continues through the
+remaining layers, writes the coverage report, and exits non-zero. It is not
+part of `make ci`.
+
+Nightly coverage requires evidence from the current workflow attempt. If a
+required job artifact is missing, rerun the full workflow rather than only a
+failed job.
 
 `tests/e2e/coverage.sh` (or `make test-e2e-coverage`) writes `coverage.json`
 and `coverage.md`. It consumes the PR registration, #19/#20/#23
