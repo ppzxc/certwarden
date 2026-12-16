@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lint first-party shell and the Dockerfile before a commit.
+# Lint first-party shell and target Dockerfiles before a commit.
 # A checkout that does not have the lint script yet, such as main
 # before this hook landed, commits without it.
 set -eu

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run one lint tool, or all four when called with no argument.
 # The three shell tools read first-party shell files.
-# hadolint reads the Dockerfile. third_party is not linted.
+# hadolint reads every target Dockerfile under docker/. third_party is not linted.
 set -eu
 
 usage() {
@@ -64,7 +64,16 @@ run_checkbashisms() {
 }
 
 run_hadolint() {
-  hadolint Dockerfile
+  docker_files=$(find docker -type f -name Dockerfile -print | sort)
+  [ -n "$docker_files" ] ||
+    {
+      printf 'no Dockerfile found under docker/\n' >&2
+      return 1
+    }
+  printf '%s\n' "$docker_files" |
+    while IFS= read -r file; do
+      hadolint "$file"
+    done
 }
 
 case $tool in

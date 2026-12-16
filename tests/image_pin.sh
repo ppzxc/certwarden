@@ -11,7 +11,7 @@ fail() {
   exit 1
 }
 
-docker build -t certwarden:dev .
+docker build -f docker/apisix/Dockerfile -t certwarden:dev .
 
 version=$(docker run --rm certwarden:dev acme.sh --version)
 printf '%s\n' "$version" | grep -q 'v3.1.8' || fail "acme.sh version is not v3.1.8: $version"

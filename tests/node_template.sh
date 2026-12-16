@@ -93,7 +93,7 @@ if ! (
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
   unset_template_env
   docker compose --profile cycle --env-file "$tmp/test.env" \
-    -f "$root/docker-compose.yml" config --format json \
+    -f "$root/docker/apisix/docker-compose.yml" config --format json \
     > "$tmp/rendered.json"
 ); then
   fail "docker compose config failed"
@@ -103,7 +103,7 @@ if (
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
   unset_template_env
   docker compose --profile cycle --env-file "$tmp/empty.env" \
-    -f "$root/docker-compose.yml" config --format json \
+    -f "$root/docker/apisix/docker-compose.yml" config --format json \
     > /dev/null 2>&1
 ); then
   fail "template renders with an empty CERTWARDEN_APISIX_ADMIN_KEY"
@@ -113,7 +113,7 @@ default_services=$(
   unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
   unset_template_env
   docker compose --env-file "$tmp/test.env" \
-    -f "$root/docker-compose.yml" config --services
+    -f "$root/docker/apisix/docker-compose.yml" config --services
 ) || fail "default docker compose config failed"
 if printf '%s\n' "$default_services" | grep -qx certwarden; then
   fail "one-shot Certwarden starts without the cycle profile"
@@ -167,7 +167,7 @@ assert_jq 'APISIX inline config does not match the loopback contract' \
 assert_jq 'Certwarden does not use this repository image' \
   --arg root "$root" \
   '.services.certwarden.build.context == $root
-    and .services.certwarden.build.dockerfile == "Dockerfile"
+    and .services.certwarden.build.dockerfile == "docker/apisix/Dockerfile"
     and .services.certwarden.image == "certwarden:node"'
 assert_jq 'Certwarden does not use the image entrypoint' \
   '.services.certwarden.entrypoint | join(" ") ==
@@ -187,15 +187,66 @@ assert_jq 'Certwarden environment does not match the template contract' \
   '.services.certwarden.environment == $expected[0]'
 
 example_keys=$(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' \
-  "$root/conf/certwarden.env.example" | cut -d= -f1 | sort)
+  "$root/docker/apisix/certwarden.env.example" | cut -d= -f1 | sort)
 rendered_keys=$(jq -r '.services.certwarden.environment | keys[]' \
   "$tmp/rendered.json" | sort)
 [ "$rendered_keys" = "$example_keys" ] ||
-  fail "Certwarden environment keys differ from conf/certwarden.env.example"
+  fail "Certwarden environment keys differ from docker/apisix/certwarden.env.example"
 
 if grep -Eiq 'pebble|challtestsrv|fake[_-]?admin|neilpang/acme\.sh' \
   "$tmp/rendered.json"; then
   fail "rendered template contains a test harness or upstream acme.sh image"
+fi
+
+printf '%s\n' 'CERTWARDEN_APISIX_ADMIN_KEY=test-admin-key' \
+  'CERTWARDEN_VERSION=1.2.3' > "$tmp/release.env"
+if ! (
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  unset CERTWARDEN_VERSION CERTWARDEN_IMAGE
+  docker compose --profile cycle --env-file "$tmp/release.env" \
+    -f "$root/docker/apisix/docker-compose.yml" \
+    -f "$root/docker/apisix/docker-compose.release.yml" config --format json \
+    > "$tmp/release.json"
+); then
+  fail "release compose override did not render"
+fi
+
+assert_release_jq() {
+  _assert_release_jq_message=$1
+  shift
+  jq -e "$@" "$tmp/release.json" > /dev/null ||
+    fail "$_assert_release_jq_message"
+}
+
+assert_release_jq 'release override must use the published GHCR image' \
+  '.services.certwarden.image == "ghcr.io/ppzxc/certwarden:1.2.3"'
+assert_release_jq 'release override must not build from source' \
+  '.services.certwarden | has("build") | not'
+assert_release_jq 'release override must keep the one-shot cycle profile' \
+  '.services.certwarden.profiles == ["cycle"]'
+assert_release_jq 'release override must keep the operational template services' \
+  '.services | keys == ["apisix", "certwarden", "etcd"]'
+assert_release_jq 'release override must keep host networking' '
+  all(.services[]; .network_mode == "host")
+'
+assert_release_jq 'release override must keep the template environment' \
+  --slurpfile expected "$tmp/expected-env.json" \
+  '.services.certwarden.environment == $expected[0]'
+if grep -Eiq 'pebble|challtestsrv|fake[_-]?admin' "$tmp/release.json"; then
+  fail "release template contains test harness services or settings"
+fi
+
+if (
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  unset CERTWARDEN_VERSION CERTWARDEN_IMAGE
+  docker compose --profile cycle --env-file "$tmp/test.env" \
+    -f "$root/docker/apisix/docker-compose.yml" \
+    -f "$root/docker/apisix/docker-compose.release.yml" config --format json \
+    > /dev/null 2>&1
+); then
+  fail "release override rendered without CERTWARDEN_VERSION"
 fi
 
 printf '%s\n' "node template ok"

@@ -2,8 +2,8 @@
 
 This directory is a **test-only, single-host simulation** of three Nodes. It
 is not a real three-host deployment and does not prove host networking or
-host-failure behavior. The root `docker-compose.yml` remains the one-Node
-host-network operational template.
+host-failure behavior. The `docker/apisix/docker-compose.yml` file remains the
+one-Node host-network operational template.
 
 ## Topology
 

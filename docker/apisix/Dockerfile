@@ -1,3 +1,4 @@
+# Target: APISIX with an etcd lock backend.
 FROM alpine:3.23
 
 ARG ETCD_VERSION=v3.7.4
@@ -42,7 +43,6 @@ RUN set -eu; \
 COPY bin /opt/certwarden/bin
 COPY lib /opt/certwarden/lib
 COPY plugins /opt/certwarden/plugins
-COPY conf /opt/certwarden/conf
 RUN chmod 755 /opt/certwarden/bin/certwarden \
   && ln -sf /opt/certwarden/bin/certwarden /usr/local/bin/certwarden
 
