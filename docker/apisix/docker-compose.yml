@@ -1,13 +1,14 @@
 name: certwarden-node
 
+# Target: one APISIX + etcd cluster Node per host.
 # One Node is one host. Node 세 대의 증명은 호스트 세 대다.
 # Do not copy this file to imitate three Nodes on one host.
-# Copy conf/certwarden.env.example to the untracked .env and fill secrets.
+# Copy docker/apisix/certwarden.env.example to the untracked .env at the
+# repository root and fill secrets. Run from the repository root:
+#   docker compose --env-file .env -f docker/apisix/docker-compose.yml up -d
+#   docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
 # This operational template is separate from tests/e2e/compose.yml.
 #
-# Start the long-running services: docker compose up -d
-# Run one Cycle from host cron or a systemd timer:
-#   docker compose run --rm certwarden
 # The cycle profile keeps the one-shot Certwarden out of `up -d`.
 
 services:
@@ -61,8 +62,8 @@ services:
 
   certwarden:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ../..
+      dockerfile: docker/apisix/Dockerfile
     image: certwarden:node
     network_mode: host
     profiles:

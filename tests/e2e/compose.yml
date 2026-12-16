@@ -80,7 +80,7 @@ services:
   certwarden:
     build:
       context: ../..
-      dockerfile: Dockerfile
+      dockerfile: docker/apisix/Dockerfile
     image: certwarden:e2e
     labels: *e2e-labels
     entrypoint:

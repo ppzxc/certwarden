@@ -1,43 +1,123 @@
 # certwarden
 
-Certwarden keeps one **Certificate** for a **Domain set** on one **SSL
-resource** across **Nodes**. Each **Cycle** tries to claim the **Leader** role
-through etcd; only the **Leader** issues or renews through ACME DNS-01 and
-writes the APISIX **SSL resource**. The issued copy is stored before deployment
-so a later **Cycle** can recover with deploy-only without issuing again.
+**English** | [한국어](README.ko.md)
 
-The root `docker-compose.yml` is the one **Node** per host, host-network
-operational template. The end-to-end harnesses under `tests/e2e/` are separate,
-disposable test topologies.
+Certwarden is a certificate keeper across **Nodes**. It keeps one
+**Certificate** for a **Domain set** on one target service. The first supported
+target is an APISIX cluster with an etcd lock backend; additional proxy targets
+such as Traefik, Caddy, and HAProxy are planned. Each **Cycle** tries to claim
+the **Leader** role through etcd; only the **Leader** issues or renews through
+ACME DNS-01 and writes the APISIX **SSL resource**. The issued copy is stored
+before deployment so a later **Cycle** can recover with deploy-only without
+issuing again.
+
+Only the `apisix` target is implemented and verified today. Docker assets are
+grouped by target so each future proxy can own its image and deployment
+template:
+
+```text
+docker/
+  apisix/
+    Dockerfile
+    docker-compose.yml
+    docker-compose.release.yml
+    certwarden.env.example
+```
+
+The APISIX `Dockerfile` is the single image definition used by
+`make test-image`, both end-to-end harnesses, and the release workflow. The
+release job rebuilds that Dockerfile after `verify` passes, so upstream base
+image or APK package changes can make the published digest differ from the
+image tested in CI; pin the digest from the GitHub Release notes when exact
+artifact identity matters. `docker/apisix/docker-compose.yml` is the one
+**Node** per host, host-network operational template;
+`docker/apisix/docker-compose.release.yml` overrides only the Certwarden
+service to consume the published image instead of building from source. The
+end-to-end harnesses under `tests/e2e/` are separate, disposable test
+topologies with their own Compose files.
 
 ## Running one Node
 
-Copy `conf/certwarden.env.example` to the untracked `.env`, fill in the
-required values (at least `CERTWARDEN_APISIX_ADMIN_KEY`, plus
+The commands below target APISIX with etcd. Run them from the repository root.
+Copy `docker/apisix/certwarden.env.example` to the untracked `.env` and fill in
+the required values (at least `CERTWARDEN_APISIX_ADMIN_KEY`, plus
 `CERTWARDEN_DOMAINS`, `CF_Token`, and ACME settings when a **Cycle** must
-issue), initialize the pinned submodule so the image build has
-`third_party/acme.sh`, then build/start and run one **Cycle** from host cron or
-a systemd timer:
+issue).
+
+To run a published release image without building from source, pin a release
+version and use the release Compose override:
+
+```sh
+export CERTWARDEN_VERSION=1.2.3
+docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml \
+  -f docker/apisix/docker-compose.release.yml pull certwarden
+docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml \
+  -f docker/apisix/docker-compose.release.yml up -d
+docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml \
+  -f docker/apisix/docker-compose.release.yml run --rm certwarden
+```
+
+Published images are at `ghcr.io/ppzxc/certwarden`. The release job publishes
+exact version and commit SHA tags only; mutable major/latest aliases are not
+published, and a tag with an existing GitHub Release is not republished. The
+release notes and job summary also print the immutable digest.
+
+If the GHCR package is still private, authenticate before pulling with a token
+that has `read:packages`:
+
+```sh
+printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+```
+
+Repository owners can instead make the package public in GitHub package
+settings so operators can pull without logging in.
+
+The `pull`, `up -d`, and `run --rm certwarden` commands above prepare the
+services and execute one **Cycle**. Schedule the one-shot **Cycle** from host
+cron or a systemd timer so renewals keep running, for example:
+
+```sh
+*/5 * * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml -f docker/apisix/docker-compose.release.yml \
+  run --rm certwarden
+```
+
+`up -d` does not start the `cycle` profile; the scheduled command must include
+both Compose files and `CERTWARDEN_VERSION`.
+
+To build from a local checkout, initialize the pinned submodule so the image
+build has `third_party/acme.sh`, then build/start and run one **Cycle** from
+host cron or a systemd timer:
 
 ```sh
 git submodule update --init --recursive
-docker compose build certwarden
-docker compose up -d
-docker compose run --rm certwarden
+docker compose --env-file .env -f docker/apisix/docker-compose.yml build certwarden
+docker compose --env-file .env -f docker/apisix/docker-compose.yml up -d
+docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
 ```
 
-`docker compose build certwarden` is required after code or configuration-key
-changes so the `certwarden:node` image matches the `.env` currently on the
-host. The `cycle` Compose profile keeps the one-shot Certwarden service out of
-`docker compose up -d`. Each **Node** needs its own host, etcd membership, and
-APISIX instance. See `conf/certwarden.env.example` for the configuration
-reference.
+The scheduled source-build command is for example:
+
+```sh
+*/5 * * * * cd /opt/certwarden && docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml run --rm certwarden
+```
+
+`docker compose --env-file .env -f docker/apisix/docker-compose.yml build
+certwarden` is required after code or configuration-key changes so the
+`certwarden:node` image matches the `.env` currently on the host. The `cycle`
+Compose profile keeps the one-shot Certwarden service out of `up -d`. Each
+**Node** needs its own host, etcd membership, and APISIX instance. See
+`docker/apisix/certwarden.env.example` for the configuration reference.
 
 ### Configuration keys
 
-Configuration stays environment-variable based: Docker Compose reads `.env`
-from the repository root and passes the values to the one-shot Certwarden
-container. Keys follow these rules:
+Configuration stays environment-variable based: Docker Compose is invoked with
+`--env-file .env` from the repository root and passes the values to the
+one-shot Certwarden container. Keys follow these rules:
 
 - First-party Certwarden settings use the `CERTWARDEN_` prefix and
   `UPPER_SNAKE_CASE`.
@@ -103,11 +183,21 @@ different **Leader** locks:
    `CERTWARDEN_ETCD_LOCK_KEY=/custom/lock`; if it was unset, either leave it
    unset or explicitly set `/locks/certwarden`. Do not let some **Nodes**
    default to `/locks/certwarden` while others still point to a custom key.
+   Also update each **Node**'s scheduled `certwarden` command to the new
+   Compose path and explicit env file, for example:
+
+   ```sh
+   docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
+   ```
+
+   Add the release override and `CERTWARDEN_VERSION` when that **Node** uses
+   the published image, and verify the updated cron/systemd command before
+   resuming schedules.
 3. Rebuild and switch the Certwarden image together with the `.env` change:
 
    ```sh
-   docker compose build certwarden
-   docker compose up -d
+   docker compose --env-file .env -f docker/apisix/docker-compose.yml build certwarden
+   docker compose --env-file .env -f docker/apisix/docker-compose.yml up -d
    ```
 
    An old `certwarden:node` image does not read the new keys and exits before
@@ -117,10 +207,33 @@ different **Leader** locks:
    APISIX **SSL resource** before resuming scheduled **Cycles** on all
    **Nodes**.
 5. To roll back, stop schedules on every **Node** and wait for any in-flight
-   **Cycle** to finish, then revert `docker-compose.yml`, the image, and the
-   `.env` keys together; do not run mixed old/new Compose files, images, or key
-   names across **Nodes**. Then run one manual **Cycle** and verify the shared
-   etcd lock and APISIX **SSL resource** before resuming schedules.
+   **Cycle** to finish, then revert `docker/apisix/docker-compose.yml`, the
+   image, and the `.env` keys together; do not run mixed old/new Compose files,
+   images, or key names across **Nodes**. Then run one manual **Cycle** and
+   verify the shared etcd lock and APISIX **SSL resource** before resuming
+   schedules.
+
+## Releases
+
+Pushing a SemVer tag such as `1.2.3` (without a `v` prefix) that is reachable
+from `main` triggers `.github/workflows/release.yml`:
+
+1. The `verify` job confirms the tag is `MAJOR.MINOR.PATCH` without a `v`
+   prefix, the tag commit is an ancestor of `main`, and `make ci` passes before
+   anything is published.
+2. The `publish` job builds `docker/apisix/Dockerfile` with Buildx and pushes
+   `ghcr.io/ppzxc/certwarden` tagged with the exact version and commit SHA. It
+   attaches SBOM, max-level provenance, and a registry attestation.
+3. The job creates the GitHub Release with GitHub's generated release notes
+   plus the published image tags and digest. Release runs are serialized, and a
+   rerun for a tag that already has a GitHub Release skips image publication
+   instead of overwriting the immutable version or failing on release
+   creation.
+
+The workflow pins its actions to commit SHAs and uses the repository
+`GITHUB_TOKEN`; no extra registry credentials are needed for GHCR. The release
+contract is covered by `tests/release_pipeline.bats`, and the release Compose
+override is rendered and validated by `tests/node_template.sh`.
 
 ## Development
 
@@ -220,8 +333,9 @@ serving endpoints to present the same Domain set and Certificate fingerprint.
 The cluster doctor reports etcd membership/quorum and every APISIX read-only.
 
 This is a **single-host Docker Compose simulation**, not proof of a real
-three-host deployment, host networking, or host failure. The root
-`docker-compose.yml` remains the one-Node-per-host operational template.
+three-host deployment, host networking, or host failure. The
+`docker/apisix/docker-compose.yml` file remains the one-Node-per-host
+operational template.
 
 ```sh
 sh tests/e2e/cluster/run.sh up

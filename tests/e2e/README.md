@@ -101,7 +101,8 @@ security failures or missing scan records are not published.
 host: three etcd members, three APISIX instances sharing `/apisix`, and three
 independent Certwarden contexts. It reuses this harness's staging, evidence,
 and redaction primitives. It is explicitly a single-host simulation, not a
-real three-host deployment; the root `docker-compose.yml` remains one Node.
+real three-host deployment; the `docker/apisix/docker-compose.yml` template
+remains one Node.
 
 ```sh
 sh tests/e2e/cluster/run.sh up

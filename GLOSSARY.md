@@ -40,6 +40,10 @@ _Avoid_: 체인, 키, SSL
 그 **Certificate**를 서빙하는 APISIX 객체 하나.
 _Avoid_: 사이트, 라우트, 인증서
 
+**Target**:
+**Certificate**를 자동화할 프록시나 서빙 시스템. 처음 구현된 **Target**은 etcd를 **Leader** 백엔드로 쓰는 APISIX 클러스터이고, Traefik, Caddy, HAProxy 등은 추후 지원 예정이다.
+_Avoid_: 백엔드, 업스트림
+
 **발급본**:
 **SSL resource** 반영 실패 뒤 ACME 재발급 없이 복구하려고, 개인키·fullchain·반영 시각과 함께 etcd에 먼저 기록한 **Certificate** 사본. 만료 판단의 기준은 아니다.
 _Avoid_: 로컬 인증서, 백업, 만료 시각

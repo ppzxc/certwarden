@@ -12,7 +12,8 @@ fail() {
 
 verify=$root/scripts/verify-etcd-archive.sh
 [ -f "$verify" ] || fail "missing $verify"
-grep -q 'scripts/verify-etcd-archive.sh' Dockerfile || fail "Dockerfile does not verify the etcd archive"
+grep -q 'scripts/verify-etcd-archive.sh' docker/apisix/Dockerfile ||
+  fail "APISIX Dockerfile does not verify the etcd archive"
 grep -q 'set -o pipefail' "$verify" || fail "checksum verification does not enable pipefail"
 
 tmp=$(mktemp -d)

@@ -171,8 +171,8 @@ gate.
 ## Cluster verification
 
 The cluster harness is a **single-host Docker Compose simulation** of three
-Nodes. It is not real three-host proof. The root `docker-compose.yml` remains
-the one-Node host-network operational template. Use the same rules as above:
+Nodes. It is not real three-host proof. The `docker/apisix/docker-compose.yml`
+file remains the one-Node host-network operational template. Use the same rules as above:
 run from the repository root, stop on failure, serialize runs, and never adopt
 a Compose project the harness did not create.
 

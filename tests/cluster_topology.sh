@@ -1,6 +1,6 @@
 #!/bin/sh
 # Static contract for the test-only three-Node cluster topology.
-# The root docker-compose.yml stays a one-Node host-network template.
+# The docker/apisix/docker-compose.yml operational template stays one Node.
 # jq filters are single-quoted so jq receives their $variables literally.
 # shellcheck disable=SC2016
 set -eu
@@ -47,6 +47,8 @@ assert_jq 'missing Pebble or challtestsrv' \
 assert_jq 'Certwarden build context must be the repository root' \
   --arg root "$root" \
   '.services["certwarden-a"].build.context == $root'
+assert_jq 'cluster Certwarden must build the APISIX target Dockerfile' \
+  '.services["certwarden-a"].build.dockerfile == "docker/apisix/Dockerfile"'
 assert_jq 'Certwarden contexts must share one built image' \
   '[.services["certwarden-a", "certwarden-b", "certwarden-c"].image]
     | unique == ["certwarden:e2e"]'
@@ -126,6 +128,11 @@ if ! jq -e '
   [.services[] | .ports[]? | select(.host_ip != "127.0.0.1")] | length == 0
 ' "$tmp/single.json" > /dev/null; then
   fail "single-node host ports must bind loopback only"
+fi
+if ! jq -e '
+  .services.certwarden.build.dockerfile == "docker/apisix/Dockerfile"
+' "$tmp/single.json" > /dev/null; then
+  fail "single-node Certwarden must build the APISIX target Dockerfile"
 fi
 if ! jq -e '
   all(.services[]; ((.labels // {}) | has("certwarden.e2e.generation")))
