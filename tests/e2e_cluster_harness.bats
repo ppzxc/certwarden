@@ -342,6 +342,24 @@ c" ]
     "$BATS_TEST_TMPDIR/dispatch.log"
 }
 
+@test "cluster drive registers multi-domain-ha" {
+  cw_run_open() { return 0; }
+  cw_cmd_collect() { return 0; }
+  cw_manifest_write() { return 0; }
+  cw_drive_one() {
+    printf '%s %s\n' "$1" "$2" >>"$BATS_TEST_TMPDIR/dispatch.log"
+  }
+  CW_E2E_STARTED=1
+  export CW_E2E_STARTED
+  : >"$BATS_TEST_TMPDIR/dispatch.log"
+
+  run cw_cluster_cmd_drive multi-domain-ha
+
+  [ "$status" -eq 0 ]
+  grep -q '^multi-domain-ha cw_scenario_cluster_multi_domain_ha$' \
+    "$BATS_TEST_TMPDIR/dispatch.log"
+}
+
 @test "cluster drive registers contention, keep, and renewal scenarios" {
   cw_run_open() { return 0; }
   cw_cmd_collect() { return 0; }

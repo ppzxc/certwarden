@@ -104,6 +104,27 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
+@test "cluster scenario loader registers multi-domain-ha" {
+  run command -v cw_scenario_cluster_multi_domain_ha
+  [ "$status" -eq 0 ]
+}
+
+@test "multi-domain-ha tier metadata matches its drive entrypoint" {
+  run jq -e '
+    .schema == 1
+    and .scenario == "multi-domain-ha"
+    and .script == "multi-domain-ha.sh"
+    and .issue == 38
+    and .tier == "nightly"
+    and .manual == true
+    and .topology == "single-host-3-node-simulation"
+    and .simulation == true
+    and (.entrypoints | index("sh tests/e2e/cluster/run.sh drive multi-domain-ha"))
+    and (.assertions | length) > 0
+  ' "$CW_E2E_SCENARIO_DIR/multi-domain-ha.tier.json"
+  [ "$status" -eq 0 ]
+}
+
 @test "restart scenarios renew after preserved-state checks" {
   grep -q 'cw_scenario_restart_renew' \
     "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/restart-helpers.sh"
@@ -529,4 +550,30 @@ PY
     [ "$tier" = "$expected" ] || return 1
   done
   [ "$count" -eq 5 ]
+}
+
+@test "multi-domain-ha cleanup checks held locks before deleting resources" {
+  calls=$BATS_TEST_TMPDIR/md-cleanup-calls
+  : > "$calls"
+  cw_etcdctl() {
+    printf 'etcdctl %s\n' "$*" >> "$calls"
+    if [ "${1:-}" = get ] && [ "${2:-}" = /locks/certwarden/2 ]; then
+      printf 'other-holder\n'
+      return 0
+    fi
+    return 0
+  }
+  cw_cluster_admin_request_for() {
+    printf 'admin-get %s %s\n' "$1" "$3" >> "$calls"
+    printf '{"list":[]}\n'
+  }
+  cw_cluster_admin_delete_for() {
+    printf 'admin-delete %s %s\n' "$1" "$3" >> "$calls"
+    printf '200\n'
+  }
+
+  run cw_multi_domain_cleanup
+  [ "$status" -ne 0 ]
+  ! grep -q '^admin-delete ' "$calls"
+  ! grep -q '^etcdctl del ' "$calls"
 }

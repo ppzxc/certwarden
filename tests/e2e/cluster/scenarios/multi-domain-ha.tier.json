@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "scenario": "multi-domain-ha",
+  "script": "multi-domain-ha.sh",
+  "issue": 38,
+  "tier": "nightly",
+  "manual": true,
+  "topology": "single-host-3-node-simulation",
+  "simulation": true,
+  "timeout_seconds": 300,
+  "expected_seconds": 150,
+  "entrypoints": [
+    "sh tests/e2e/cluster/run.sh drive multi-domain-ha"
+  ],
+  "dependencies": [
+    "etcd1",
+    "etcd2",
+    "etcd3",
+    "apisix1",
+    "apisix2",
+    "apisix3",
+    "pebble",
+    "challtestsrv"
+  ],
+  "faults": [],
+  "assertions": [
+    "two independent Domain sets elect separate ACME leaders and converge across all three APISIXes",
+    "a pre-seeded SSL resource without an issued copy stays keep with zero ACME calls and zero Admin writes",
+    "threshold renewal rotates only the targeted SSL resource across all three APISIXes without altering the sibling SSL resource"
+  ]
+}

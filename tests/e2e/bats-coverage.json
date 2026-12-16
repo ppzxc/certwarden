@@ -105,6 +105,10 @@
       "domain-expansion": [
         "tests/e2e_cluster_scenarios.bats",
         "tests/e2e_cluster_harness.bats"
+      ],
+      "multi-domain-ha": [
+        "tests/e2e_cluster_scenarios.bats",
+        "tests/e2e_cluster_harness.bats"
       ]
     }
   }

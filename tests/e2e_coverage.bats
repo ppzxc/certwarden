@@ -145,9 +145,9 @@ write_all_scenarios_passed() {
 
   run jq -e '
     .tiers.single_node.registered == 8
-    and .tiers.single_host_cluster_simulation.registered == 22
+    and .tiers.single_host_cluster_simulation.registered == 23
     and .pr.registered == 14
-    and .nightly.registered == 16
+    and .nightly.registered == 17
     and (.scenarios[] | select(.name == "domain-expansion"
       and .layer == "single-node") | .result == "passed")
     and (.scenarios[] | select(.name == "domain-expansion"
@@ -215,9 +215,10 @@ write_all_scenarios_passed() {
   run jq -e '
     .schema == 1
     and (.layers["single-node"] | length) == 8
-    and (.layers["single-host-cluster-simulation"] | length) == 22
+    and (.layers["single-host-cluster-simulation"] | length) == 23
     and .layers["single-node"]["domain-expansion"]
     and .layers["single-host-cluster-simulation"]["domain-expansion"]
+    and .layers["single-host-cluster-simulation"]["multi-domain-ha"]
     and (.layers["single-node"].keep
       | index("tests/e2e_cluster_harness.bats") | not)
     and (.layers["single-host-cluster-simulation"].keep

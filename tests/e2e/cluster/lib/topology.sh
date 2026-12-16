@@ -409,6 +409,10 @@ cw_cluster_cmd_drive() {
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_scenario_cluster_domain_expansion || _cw_cluster_drive_rc=$?
         ;;
+      multi-domain-ha)
+        cw_drive_one "$_cw_cluster_drive_feature" \
+          cw_scenario_cluster_multi_domain_ha || _cw_cluster_drive_rc=$?
+        ;;
       apisix-failure | apisix-restart)
         cw_drive_one "$_cw_cluster_drive_feature" \
           cw_scenario_apisix_failure || _cw_cluster_drive_rc=$?

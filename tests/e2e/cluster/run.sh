@@ -28,7 +28,8 @@ Stages:
            apisix-failure, ca-dns-failure, failure-recovery,
            cluster-restart-process, cluster-recreate-preserve,
            cluster-reinit-volumes, cluster-restart-simultaneous,
-           cluster-restart-ordered, restart-matrix, domain-expansion, all.
+           cluster-restart-ordered, restart-matrix, domain-expansion,
+           multi-domain-ha, all.
            all includes the PR core plus the PR-safe one-member check;
            nightly/manual failure scenarios stay out of all.
   scenario Run issue #20 interruption/recovery scenarios by name, all,
@@ -39,7 +40,7 @@ Stages:
   nightly  up, doctor, then #18 PR core, #19 failure-recovery,
            #20 non-manual scenarios (all scenarios when
            CW_E2E_NIGHTLY_INCLUDE_MANUAL=1), #21 etcd-quorum-nightly,
-           #23 restart-matrix, domain-expansion, collect, down.
+           #23 restart-matrix, domain-expansion, multi-domain-ha, collect, down.
   collect  Save per-Node Cycle logs, per-APISIX serving Certificates,
            issued-copy metadata, lock, etcd/APISIX state, and manifest.
   down     Remove only this run's Compose resources; keep evidence.

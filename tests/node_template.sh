@@ -249,4 +249,85 @@ if (
   fail "release override rendered without CERTWARDEN_VERSION"
 fi
 
+if ! (
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  docker compose --profile cycle --env-file "$tmp/test.env" \
+    -f "$root/docker/apisix/docker-compose.yml" \
+    -f "$root/docker/apisix/docker-compose.bridge.yml" config --format json \
+    > "$tmp/bridge.json"
+); then
+  fail "bridge override did not render"
+fi
+
+assert_bridge_jq() {
+  _assert_bridge_jq_message=$1
+  shift
+  jq -e "$@" "$tmp/bridge.json" > /dev/null ||
+    fail "$_assert_bridge_jq_message"
+}
+
+assert_bridge_jq 'bridge override must keep etcd, apisix, and certwarden services' \
+  '.services | keys == ["apisix", "certwarden", "etcd"]'
+assert_bridge_jq 'bridge override must keep host networking for etcd and certwarden' \
+  '.services.etcd.network_mode == "host" and .services.certwarden.network_mode == "host"'
+assert_bridge_jq 'bridge override etcd must listen for bridge-networked APISIX via host-gateway' \
+  '.services.etcd.command | index("--listen-client-urls=http://0.0.0.0:2379") != null'
+assert_bridge_jq 'bridge override must remove host networking from APISIX' \
+  '.services.apisix | has("network_mode") | not'
+assert_bridge_jq 'bridge override must attach APISIX to external frontend and backend networks' \
+  '(.services.apisix.networks | keys | sort) == ["backend", "frontend"]
+    and .networks.frontend.external == true
+    and .networks.backend.external == true'
+assert_bridge_jq 'bridge override must publish 80/443 and loopback-only Admin 9180' \
+  '([.services.apisix.ports[] | {target, published, host_ip}] | sort_by(.target)) == [
+    {"target": 9080, "published": "80", "host_ip": null},
+    {"target": 9180, "published": "9180", "host_ip": "127.0.0.1"},
+    {"target": 9443, "published": "443", "host_ip": null}
+  ] or ([.services.apisix.ports[] | {target, published, host_ip}] | sort_by(.target)) == [
+    {"target": 9080, "published": "80", "host_ip": ""},
+    {"target": 9180, "published": "9180", "host_ip": "127.0.0.1"},
+    {"target": 9443, "published": "443", "host_ip": ""}
+  ]'
+assert_bridge_jq 'bridge override must map host.docker.internal for APISIX to reach host etcd' \
+  '.services.apisix.extra_hosts | if type == "object"
+    then .["host.docker.internal"] == "host-gateway"
+    else (index("host.docker.internal=host-gateway") != null
+      or index("host.docker.internal:host-gateway") != null)
+    end'
+assert_bridge_jq 'bridge override APISIX config must reach etcd via host.docker.internal and require Admin key on container port 9180' \
+  '(.services.apisix.configs[] | select(.target == "/usr/local/apisix/conf/config.yaml") | .source) as $src
+    | .configs[$src].content
+    | contains("http://host.docker.internal:2379")
+      and contains("ip: 0.0.0.0")
+      and contains("port: 9180")
+      and contains("127.0.0.0/24")
+      and contains("10.0.0.0/8")
+      and contains("172.16.0.0/12")
+      and contains("192.168.0.0/16")
+      and contains("admin_key_required: true")'
+assert_bridge_jq 'bridge override must keep Certwarden template environment' \
+  --slurpfile expected "$tmp/expected-env.json" \
+  '.services.certwarden.environment == $expected[0]'
+
+if ! (
+  unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
+  unset_template_env
+  unset CERTWARDEN_VERSION CERTWARDEN_IMAGE
+  docker compose --profile cycle --env-file "$tmp/release.env" \
+    -f "$root/docker/apisix/docker-compose.yml" \
+    -f "$root/docker/apisix/docker-compose.bridge.yml" \
+    -f "$root/docker/apisix/docker-compose.release.yml" config --format json \
+    > "$tmp/bridge-release.json"
+); then
+  fail "bridge + release override did not render"
+fi
+
+jq -e '
+  .services.certwarden.image == "ghcr.io/ppzxc/certwarden:1.2.3"
+  and (.services.apisix | has("network_mode") | not)
+  and .services.etcd.network_mode == "host"
+' "$tmp/bridge-release.json" > /dev/null ||
+  fail "bridge + release override did not preserve bridge APISIX and release image"
+
 printf '%s\n' "node template ok"
