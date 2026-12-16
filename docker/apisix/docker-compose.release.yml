@@ -11,6 +11,8 @@
 #   CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
 #     -f docker/apisix/docker-compose.yml \
 #     -f docker/apisix/docker-compose.release.yml run --rm certwarden
+# If the GHCR package is private, authenticate first with a read:packages token:
+#   printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
 # Override CERTWARDEN_IMAGE only to consume a mirror of the GHCR package.
 services:
   certwarden:

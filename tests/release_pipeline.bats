@@ -32,9 +32,13 @@
     grep -Eq "^[[:space:]]+uses: $action@[0-9a-f]{40}([[:space:]]|$)" "$workflow"
   done
 
+  grep -Fq 'group: release' "$workflow"
   grep -Fq 'type=semver,pattern={{version}}' "$workflow"
-  grep -Fq 'type=semver,pattern={{major}}.{{minor}}' "$workflow"
-  grep -Fq 'type=semver,pattern={{major}}' "$workflow"
+  grep -Fq 'type=sha' "$workflow"
+  grep -Fq 'latest=false' "$workflow"
+  ! grep -Fq 'pattern={{major}}' "$workflow"
+  grep -Fq 'gh release view "$TAG"' "$workflow"
+  grep -Fq "steps.existing.outputs.exists != 'true'" "$workflow"
   grep -Fq 'file: docker/apisix/Dockerfile' "$workflow"
   grep -Fq 'push: true' "$workflow"
   grep -Fq 'provenance: mode=max' "$workflow"

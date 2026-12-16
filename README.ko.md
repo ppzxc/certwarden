@@ -25,12 +25,14 @@ docker/
 ```
 
 APISIX `Dockerfile`은 `make test-image`, 두 E2E 하네스, 릴리스 워크플로가
-사용하는 단일 이미지 정의라서 게시된 이미지는 테스트된 이미지와 같다.
-`docker/apisix/docker-compose.yml`은 호스트당 **Node** 하나를 위한 host 네트워크
-운영 템플릿이고, `docker/apisix/docker-compose.release.yml`은 Certwarden
-서비스만 소스 빌드 대신 게시된 이미지를 사용하도록 덮어쓴다.
-`tests/e2e/` 아래의 E2E 하네스는 자체 Compose 파일을 가진 별도의 일회용 테스트
-토폴로지다.
+사용하는 단일 이미지 정의다. 릴리스 작업은 `verify`가 통과한 뒤 그 Dockerfile을
+다시 빌드하므로 업스트림 베이스 이미지나 APK 패키지가 바뀌면 게시된 digest가
+CI에서 테스트한 이미지와 달라질 수 있다. 정확한 아티팩트 동일성이 중요하면 GitHub
+Release 노트의 digest를 고정한다. `docker/apisix/docker-compose.yml`은 호스트당
+**Node** 하나를 위한 host 네트워크 운영 템플릿이고,
+`docker/apisix/docker-compose.release.yml`은 Certwarden 서비스만 소스 빌드 대신
+게시된 이미지를 사용하도록 덮어쓴다. `tests/e2e/` 아래의 E2E 하네스는 자체
+Compose 파일을 가진 별도의 일회용 테스트 토폴로지다.
 
 ## Node 하나 실행하기
 
@@ -55,8 +57,33 @@ docker compose --env-file .env \
   -f docker/apisix/docker-compose.release.yml run --rm certwarden
 ```
 
-게시된 이미지는 `ghcr.io/ppzxc/certwarden`에 있다. 릴리스 워크플로는 GitHub
-Release 노트와 작업 요약에 변경 불가능한 digest도 출력한다.
+게시된 이미지는 `ghcr.io/ppzxc/certwarden`에 있다. 릴리스 작업은 정확한 버전
+태그와 커밋 SHA 태그만 게시한다. 움직이는 major/latest 별칭은 게시하지 않으며,
+이미 GitHub Release가 있는 태그는 다시 게시하지 않는다. 릴리스 노트와 작업
+요약에도 변경 불가능한 digest를 출력한다.
+
+GHCR 패키지가 아직 비공개라면 pull 전에 `read:packages` 권한이 있는 토큰으로
+인증한다.
+
+```sh
+printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+```
+
+저장소 소유자는 GitHub 패키지 설정에서 패키지를 공개로 전환해 운영자가 로그인
+없이 pull하게 할 수도 있다.
+
+위의 `pull`, `up -d`, `run --rm certwarden` 명령은 서비스를 준비하고 한 번의
+**Cycle**을 실행한다. 갱신이 계속 실행되도록 호스트 cron이나 systemd 타이머에서
+일회성 **Cycle**을 예약한다. 예:
+
+```sh
+*/5 * * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml -f docker/apisix/docker-compose.release.yml \
+  run --rm certwarden
+```
+
+`up -d`는 `cycle` 프로필을 시작하지 않으므로, 예약 명령은 두 Compose 파일과
+`CERTWARDEN_VERSION`을 모두 포함해야 한다.
 
 로컬 체크아웃에서 빌드하려면 이미지 빌드에 `third_party/acme.sh`가 있도록 고정된
 서브모듈을 초기화한 뒤, 호스트 cron이나 systemd 타이머에서 한 번의 **Cycle**을
@@ -67,6 +94,13 @@ git submodule update --init --recursive
 docker compose --env-file .env -f docker/apisix/docker-compose.yml build certwarden
 docker compose --env-file .env -f docker/apisix/docker-compose.yml up -d
 docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
+```
+
+소스 빌드용 예약 명령은 예를 들어 다음과 같다.
+
+```sh
+*/5 * * * * cd /opt/certwarden && docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml run --rm certwarden
 ```
 
 코드나 설정 키가 바뀐 뒤에는 `certwarden:node` 이미지가 호스트의 현재 `.env`와
@@ -142,7 +176,15 @@ Certwarden 키:
    `ETCD_LOCK_KEY=/custom/lock`은 `CERTWARDEN_ETCD_LOCK_KEY=/custom/lock`으로
    바뀌어야 한다. 값이 없었다면 비워 두거나 명시적으로 `/locks/certwarden`으로
    둔다. 일부 **Node**는 `/locks/certwarden` 기본값을 쓰고 다른 **Node**는 사용자
-   키를 가리키는 상태를 만들지 않는다.
+   키를 가리키는 상태를 만들지 않는다. 또한 각 **Node**의 예약된 `certwarden`
+   명령을 새 Compose 경로와 명시적 env 파일을 쓰도록 바꾼다. 예:
+
+   ```sh
+   docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
+   ```
+
+   해당 **Node**가 게시 이미지를 쓰면 릴리스 오버라이드와 `CERTWARDEN_VERSION`을
+   추가하고, 스케줄을 재개하기 전에 변경된 cron/systemd 명령을 확인한다.
 3. Certwarden 이미지를 `.env` 변경과 함께 다시 빌드하고 전환한다.
 
    ```sh
@@ -169,10 +211,12 @@ Certwarden 키:
 1. `verify` 작업은 태그가 `v` 접두사 없는 `MAJOR.MINOR.PATCH`인지, 태그 커밋이
    `main`의 조상인지 확인하고 게시 전에 `make ci`가 통과하는지 검증한다.
 2. `publish` 작업은 Buildx로 `docker/apisix/Dockerfile`을 빌드하고
-   `ghcr.io/ppzxc/certwarden`에 버전, `major.minor`, `major`, 커밋 SHA 태그로
-   push한다. SBOM, max-level provenance, 레지스트리 attestation을 첨부한다.
+   `ghcr.io/ppzxc/certwarden`에 정확한 버전 태그와 커밋 SHA 태그로 push한다.
+   SBOM, max-level provenance, 레지스트리 attestation을 첨부한다.
 3. 작업은 GitHub의 자동 생성 릴리스 노트에 게시된 이미지 태그와 digest를 더해
-   GitHub Release를 만든다.
+   GitHub Release를 만든다. 릴리스 실행은 직렬화되며, 이미 GitHub Release가 있는
+   태그를 재실행하면 변경 불가능한 버전 태그를 덮어쓰거나 릴리스 생성 오류로
+   실패하지 않고 이미지 게시를 건너뛴다.
 
 워크플로는 액션을 커밋 SHA로 고정하고 저장소 `GITHUB_TOKEN`을 사용한다. GHCR에는
 별도 레지스트리 자격 증명이 필요 없다. 릴리스 계약은

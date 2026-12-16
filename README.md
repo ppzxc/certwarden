@@ -25,9 +25,12 @@ docker/
 ```
 
 The APISIX `Dockerfile` is the single image definition used by
-`make test-image`, both end-to-end harnesses, and the release workflow, so the
-published image is the tested image. `docker/apisix/docker-compose.yml` is the
-one **Node** per host, host-network operational template;
+`make test-image`, both end-to-end harnesses, and the release workflow. The
+release job rebuilds that Dockerfile after `verify` passes, so upstream base
+image or APK package changes can make the published digest differ from the
+image tested in CI; pin the digest from the GitHub Release notes when exact
+artifact identity matters. `docker/apisix/docker-compose.yml` is the one
+**Node** per host, host-network operational template;
 `docker/apisix/docker-compose.release.yml` overrides only the Certwarden
 service to consume the published image instead of building from source. The
 end-to-end harnesses under `tests/e2e/` are separate, disposable test
@@ -57,8 +60,33 @@ docker compose --env-file .env \
   -f docker/apisix/docker-compose.release.yml run --rm certwarden
 ```
 
-Published images are at `ghcr.io/ppzxc/certwarden`. The release workflow also
-prints the immutable digest in the GitHub Release notes and job summary.
+Published images are at `ghcr.io/ppzxc/certwarden`. The release job publishes
+exact version and commit SHA tags only; mutable major/latest aliases are not
+published, and a tag with an existing GitHub Release is not republished. The
+release notes and job summary also print the immutable digest.
+
+If the GHCR package is still private, authenticate before pulling with a token
+that has `read:packages`:
+
+```sh
+printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+```
+
+Repository owners can instead make the package public in GitHub package
+settings so operators can pull without logging in.
+
+The `pull`, `up -d`, and `run --rm certwarden` commands above prepare the
+services and execute one **Cycle**. Schedule the one-shot **Cycle** from host
+cron or a systemd timer so renewals keep running, for example:
+
+```sh
+*/5 * * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml -f docker/apisix/docker-compose.release.yml \
+  run --rm certwarden
+```
+
+`up -d` does not start the `cycle` profile; the scheduled command must include
+both Compose files and `CERTWARDEN_VERSION`.
 
 To build from a local checkout, initialize the pinned submodule so the image
 build has `third_party/acme.sh`, then build/start and run one **Cycle** from
@@ -69,6 +97,13 @@ git submodule update --init --recursive
 docker compose --env-file .env -f docker/apisix/docker-compose.yml build certwarden
 docker compose --env-file .env -f docker/apisix/docker-compose.yml up -d
 docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
+```
+
+The scheduled source-build command is for example:
+
+```sh
+*/5 * * * * cd /opt/certwarden && docker compose --env-file .env \
+  -f docker/apisix/docker-compose.yml run --rm certwarden
 ```
 
 `docker compose --env-file .env -f docker/apisix/docker-compose.yml build
@@ -148,6 +183,16 @@ different **Leader** locks:
    `CERTWARDEN_ETCD_LOCK_KEY=/custom/lock`; if it was unset, either leave it
    unset or explicitly set `/locks/certwarden`. Do not let some **Nodes**
    default to `/locks/certwarden` while others still point to a custom key.
+   Also update each **Node**'s scheduled `certwarden` command to the new
+   Compose path and explicit env file, for example:
+
+   ```sh
+   docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm certwarden
+   ```
+
+   Add the release override and `CERTWARDEN_VERSION` when that **Node** uses
+   the published image, and verify the updated cron/systemd command before
+   resuming schedules.
 3. Rebuild and switch the Certwarden image together with the `.env` change:
 
    ```sh
@@ -177,11 +222,13 @@ from `main` triggers `.github/workflows/release.yml`:
    prefix, the tag commit is an ancestor of `main`, and `make ci` passes before
    anything is published.
 2. The `publish` job builds `docker/apisix/Dockerfile` with Buildx and pushes
-   `ghcr.io/ppzxc/certwarden` tagged with the version, `major.minor`, `major`,
-   and commit SHA. It attaches SBOM, max-level provenance, and a registry
-   attestation.
+   `ghcr.io/ppzxc/certwarden` tagged with the exact version and commit SHA. It
+   attaches SBOM, max-level provenance, and a registry attestation.
 3. The job creates the GitHub Release with GitHub's generated release notes
-   plus the published image tags and digest.
+   plus the published image tags and digest. Release runs are serialized, and a
+   rerun for a tag that already has a GitHub Release skips image publication
+   instead of overwriting the immutable version or failing on release
+   creation.
 
 The workflow pins its actions to commit SHAs and uses the repository
 `GITHUB_TOKEN`; no extra registry credentials are needed for GHCR. The release
