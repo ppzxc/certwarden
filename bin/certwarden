@@ -20,6 +20,21 @@ _cw_usage() {
   _cw_err "usage: certwarden run-cycle | run-cycles <domain-sets-dir>"
 }
 
+_cw_ds_child_pid=
+
+# shellcheck disable=SC2329
+_cw_run_cycles_abort() {
+  _cw_ds_sig=$1
+  _cw_ds_abort_rc=$2
+  trap - INT TERM
+  if [ -n "$_cw_ds_child_pid" ]; then
+    kill "-$_cw_ds_sig" "$_cw_ds_child_pid" 2> /dev/null || true
+    wait "$_cw_ds_child_pid" 2> /dev/null || true
+    _cw_ds_child_pid=
+  fi
+  exit "$_cw_ds_abort_rc"
+}
+
 _cw_run_cycles() {
   _cw_ds_dir=$1
   if [ ! -d "$_cw_ds_dir" ]; then
@@ -28,17 +43,24 @@ _cw_run_cycles() {
   fi
   _cw_ds_found=0
   _cw_ds_rc=0
+  _cw_ds_child_pid=
+  trap '_cw_run_cycles_abort INT 130' INT
+  trap '_cw_run_cycles_abort TERM 143' TERM
   for _cw_ds_file in "$_cw_ds_dir"/*.env; do
     [ -f "$_cw_ds_file" ] || continue
     _cw_ds_found=1
+    case $_cw_ds_file in
+      */*) ;;
+      *) _cw_ds_file=./$_cw_ds_file ;;
+    esac
     _cw_ds_cycle_rc=0
-    (
-      set -a
-      # shellcheck disable=SC1090
-      . "$_cw_ds_file"
-      set +a
-      exec "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
-    ) || _cw_ds_cycle_rc=$?
+    sh -aeuc '
+      . "$1"
+      exec "$2" run-cycle
+    ' sh "$_cw_ds_file" "$CERTWARDEN_ROOT/bin/certwarden" &
+    _cw_ds_child_pid=$!
+    wait "$_cw_ds_child_pid" || _cw_ds_cycle_rc=$?
+    _cw_ds_child_pid=
     if [ "$_cw_ds_cycle_rc" -ne 0 ]; then
       _cw_err "Domain set Cycle failed ($_cw_ds_cycle_rc): $_cw_ds_file"
       if [ "$_cw_ds_rc" -eq 0 ]; then
@@ -46,6 +68,7 @@ _cw_run_cycles() {
       fi
     fi
   done
+  trap - INT TERM
   if [ "$_cw_ds_found" -eq 0 ]; then
     _cw_err "no .env files in $_cw_ds_dir"
     return 2

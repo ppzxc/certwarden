@@ -67,7 +67,60 @@ cw_multi_domain_state_empty() {
   cw_assert_lock_clear
 }
 
+cw_multi_domain_delete_resource() {
+  _cw_md_del_id=$1
+  for _cw_md_del_port in \
+    "$CW_E2E_APISIX1_ADMIN_PORT" \
+    "$CW_E2E_APISIX2_ADMIN_PORT" \
+    "$CW_E2E_APISIX3_ADMIN_PORT"
+  do
+    _cw_md_del_code=$(cw_cluster_admin_delete_for \
+      "$_cw_md_del_port" "$CW_E2E_ADMIN_KEY" \
+      "/apisix/admin/ssls/$_cw_md_del_id")
+    case $_cw_md_del_code in
+      200 | 204 | 404) ;;
+      *)
+        cw_fail "failed to delete SSL resource $_cw_md_del_id on Admin port $_cw_md_del_port (HTTP $_cw_md_del_code)"
+        return 1
+        ;;
+    esac
+  done
+  cw_etcdctl del "/certwarden/issued/$_cw_md_del_id" > /dev/null 2>&1 || return 1
+}
+
+cw_multi_domain_resource_absent() {
+  _cw_md_abs_id=$1
+  _cw_md_abs_val=$(cw_etcdctl get "/certwarden/issued/$_cw_md_abs_id" \
+    --print-value-only 2> /dev/null) || return 1
+  [ -z "$_cw_md_abs_val" ] || return 1
+  for _cw_md_abs_port in \
+    "$CW_E2E_APISIX1_ADMIN_PORT" \
+    "$CW_E2E_APISIX2_ADMIN_PORT" \
+    "$CW_E2E_APISIX3_ADMIN_PORT"
+  do
+    _cw_md_abs_json=$(cw_cluster_admin_request_for \
+      "$_cw_md_abs_port" "$CW_E2E_ADMIN_KEY" \
+      /apisix/admin/ssls) || return 1
+    printf '%s' "$_cw_md_abs_json" | jq -e --arg id "$_cw_md_abs_id" '
+      (.list | type) == "array"
+      and ([.list[]? | ((.value.id // .id // empty) | tostring) == $id] | any | not)
+    ' > /dev/null || return 1
+  done
+}
+
+cw_multi_domain_ssl2_absent() {
+  cw_multi_domain_resource_absent 2
+}
+
 cw_multi_domain_cleanup() {
+  for _cw_md_lock_key in /locks/certwarden /locks/certwarden/1 /locks/certwarden/2; do
+    _cw_md_lock_val=$(cw_etcdctl get "$_cw_md_lock_key" \
+      --print-value-only 2> /dev/null) || return 1
+    [ -z "$_cw_md_lock_val" ] || {
+      cw_fail "lock $_cw_md_lock_key is held before multi-domain-ha"
+      return 1
+    }
+  done
   _cw_md_delete_ids=
   for _cw_md_clean_port in \
     "$CW_E2E_APISIX1_ADMIN_PORT" \
@@ -96,30 +149,16 @@ cw_multi_domain_cleanup() {
       esac
     done
   done
-  for _cw_md_clean_id in $_cw_md_delete_ids; do
-    for _cw_md_clean_port in \
-      "$CW_E2E_APISIX1_ADMIN_PORT" \
-      "$CW_E2E_APISIX2_ADMIN_PORT" \
-      "$CW_E2E_APISIX3_ADMIN_PORT"
-    do
-      _cw_md_clean_code=$(cw_cluster_admin_delete_for \
-        "$_cw_md_clean_port" "$CW_E2E_ADMIN_KEY" \
-        "/apisix/admin/ssls/$_cw_md_clean_id")
-      case $_cw_md_clean_code in
-        200 | 204 | 404) ;;
-        *)
-          cw_fail "failed to delete SSL resource $_cw_md_clean_id on Admin port $_cw_md_clean_port (HTTP $_cw_md_clean_code)"
-          return 1
-          ;;
-      esac
-    done
-  done
   _cw_md_issued_keys=$(cw_etcdctl get --prefix \
     /certwarden/issued --keys-only 2> /dev/null | sed '/^$/d') || return 1
   for _cw_md_issued_key in $_cw_md_issued_keys; do
     case $_cw_md_issued_key in
       /certwarden/issued/1 | /certwarden/issued/2)
-        cw_etcdctl del "$_cw_md_issued_key" > /dev/null 2>&1 || return 1
+        _cw_md_issued_id=${_cw_md_issued_key##*/}
+        case " $_cw_md_delete_ids " in
+          *" $_cw_md_issued_id "*) ;;
+          *) _cw_md_delete_ids="$_cw_md_delete_ids $_cw_md_issued_id" ;;
+        esac
         ;;
       *)
         cw_fail "refusing to delete unrelated issued key $_cw_md_issued_key"
@@ -127,13 +166,8 @@ cw_multi_domain_cleanup() {
         ;;
     esac
   done
-  for _cw_md_lock_key in /locks/certwarden /locks/certwarden/1 /locks/certwarden/2; do
-    _cw_md_lock_val=$(cw_etcdctl get "$_cw_md_lock_key" \
-      --print-value-only 2> /dev/null || true)
-    [ -z "$_cw_md_lock_val" ] || {
-      cw_fail "lock $_cw_md_lock_key is held before multi-domain-ha"
-      return 1
-    }
+  for _cw_md_clean_id in $_cw_md_delete_ids; do
+    cw_multi_domain_delete_resource "$_cw_md_clean_id" || return 1
   done
   cw_wait_for "multi-domain state cleanup" cw_multi_domain_state_empty
 }
@@ -284,12 +318,20 @@ cw_scenario_cluster_multi_domain_ha() {
     cw_fail "renewing SSL resource 2 altered SSL resource 1"
     return 1
   }
+  cw_record_issued 1 || return 1
   cw_record_issued 2 || return 1
   cw_assert_issued_fingerprint \
     "$CW_E2E_RUN_DIR/issued/2.json" "$_cw_md_fp2_after" || return 1
   cw_multi_domain_record_all_apisix 1
   cw_multi_domain_record_all_apisix 2
+  cw_record_lock || true
+  cw_cluster_record_etcd || true
   cw_multi_domain_assert_lock_clear /locks/certwarden/2 || return 1
+
+  # Leave only SSL resource 1 / /certwarden/issued/1 so subsequent scenarios
+  # on the same staged cluster (such as domain-expansion) do not reject SSL 2.
+  cw_multi_domain_delete_resource 2 || return 1
+  cw_wait_for "multi-domain SSL 2 cleanup" cw_multi_domain_ssl2_absent || return 1
 
   jq -n \
     --arg fp1 "$_cw_md_fp1_after" \

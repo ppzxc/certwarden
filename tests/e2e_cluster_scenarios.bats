@@ -551,3 +551,29 @@ PY
   done
   [ "$count" -eq 5 ]
 }
+
+@test "multi-domain-ha cleanup checks held locks before deleting resources" {
+  calls=$BATS_TEST_TMPDIR/md-cleanup-calls
+  : > "$calls"
+  cw_etcdctl() {
+    printf 'etcdctl %s\n' "$*" >> "$calls"
+    if [ "${1:-}" = get ] && [ "${2:-}" = /locks/certwarden/2 ]; then
+      printf 'other-holder\n'
+      return 0
+    fi
+    return 0
+  }
+  cw_cluster_admin_request_for() {
+    printf 'admin-get %s %s\n' "$1" "$3" >> "$calls"
+    printf '{"list":[]}\n'
+  }
+  cw_cluster_admin_delete_for() {
+    printf 'admin-delete %s %s\n' "$1" "$3" >> "$calls"
+    printf '200\n'
+  }
+
+  run cw_multi_domain_cleanup
+  [ "$status" -ne 0 ]
+  ! grep -q '^admin-delete ' "$calls"
+  ! grep -q '^etcdctl del ' "$calls"
+}

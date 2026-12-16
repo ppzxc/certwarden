@@ -120,16 +120,19 @@ When application services stay isolated on an external Docker `backend` bridge
 network alongside an external `frontend` network, layer
 `docker/apisix/docker-compose.bridge.yml` over `docker-compose.yml` (and
 optionally `docker-compose.release.yml`) so APISIX joins `frontend`/`backend`,
-publishes Admin strictly on `127.0.0.1:9180`, and reaches host `etcd` through
-`host.docker.internal:2379`. The override binds `etcd` client listen URLs on
-`0.0.0.0:2379`; restrict ports `2379` and `2380` on the host firewall to the
-cluster **Node**s.
+publishes Admin strictly on `127.0.0.1:9180`, reaches host `etcd` through
+`host.docker.internal:2379`, and permits RFC1918 bridge gateway CIDRs in
+`allow_admin` alongside `admin_key_required: true`. Protect
+`CERTWARDEN_APISIX_ADMIN_KEY` from untrusted containers on those bridges, and
+restrict host ports `2379` and `2380` on the firewall to the cluster **Node**s.
 
 To manage multiple independent **Domain set**s in HA across all **Node**s,
 place one `*.env` file per **SSL resource** in a directory (each with a
 distinct `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`, and
 `CERTWARDEN_APISIX_ADMIN_URL`) and mount it to run `certwarden run-cycles
-<domain-sets-dir>`. Each `.env` executes in an isolated `run-cycle` process.
+<domain-sets-dir>`. Each `.env` executes in an isolated `sh -aeuc` child
+process (`run-cycle`), and `INT`/`TERM` is forwarded to the active child while
+callers should terminate the process group if blocking hooks must also abort.
 
 > [!CAUTION]
 > Because reconciliation checks only `notAfter` on the serving

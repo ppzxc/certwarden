@@ -114,15 +114,20 @@ certwarden`을 다시 실행해야 한다. `cycle` Compose 프로필은 일회�
 
 애플리케이션 서버가 외부 `backend` Docker 브릿지 네트워크에 격리돼 있을 때는
 `docker/apisix/docker-compose.bridge.yml` 오버라이드를 함께 사용해 APISIX만
-`frontend`/`backend` 네트워크에 붙이고 Admin API는 `127.0.0.1:9180`에만
-바인딩한다. 오버라이드는 브릿지 APISIX가 `host.docker.internal:2379`로 접속할 수
-있도록 `etcd` 클라이언트 포트를 `0.0.0.0:2379`에 바인딩하므로 호스트 방화벽으로
-`2379`/`2380` 접근을 클러스터 **Node**로만 제한해야 한다.
+`frontend`/`backend` 네트워크에 붙이고 Admin API는 호스트 루프백 `127.0.0.1:9180`에
+공개한다. 또한 어떤 사설 브릿지 게이트웨이 대역에서도 호스트 **Certwarden** 요청이
+통과하도록 `allow_admin`에 RFC1918 대역을 포함하고 `admin_key_required: true`를
+유지하므로, 브릿지 내 비신뢰 컨테이너에 `CERTWARDEN_APISIX_ADMIN_KEY`가 노출되지
+않도록 관리해야 한다. 오버라이드는 `etcd` 클라이언트 포트를 `0.0.0.0:2379`에
+바인딩하므로 호스트 방화벽으로 `2379`/`2380` 접근을 클러스터 **Node**로만
+제한해야 한다.
 
 여러 독립 **Domain set**을 전 **Node**에서 HA로 관리하려면 각 **SSL resource**마다
 별도의 `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`,
 `CERTWARDEN_APISIX_ADMIN_URL`을 지정한 `*.env` 파일들을 한 디렉터리에 두고
-`certwarden run-cycles <domain-sets-dir>`로 실행한다.
+`certwarden run-cycles <domain-sets-dir>`로 실행한다. 각 `.env`는 `sh -aeuc`
+격리 자식 프로세스(`run-cycle`)로 실행되며, `INT`/`TERM` 수신 시 활성 자식에 신호를
+전달하고 대기한다(블로킹 훅까지 즉시 중단해야 할 때는 프로세스 그룹 단위로 종료).
 
 > [!CAUTION]
 > 만료 판단은 서빙 중인 **Certificate**의 `notAfter`만 검사하므로(ADR-0006),

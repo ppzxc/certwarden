@@ -58,9 +58,15 @@ configs:
             - name: admin
               key: "${CERTWARDEN_APISIX_ADMIN_KEY:?set CERTWARDEN_APISIX_ADMIN_KEY in .env}"
               role: admin
+          # Allow loopback plus private RFC1918 Docker bridge CIDRs so host
+          # requests SNATted to any bridge gateway IP succeed. Containers on
+          # frontend/backend can also reach 9180 directly with the Admin key,
+          # so protect CERTWARDEN_APISIX_ADMIN_KEY and isolate untrusted peers.
           allow_admin:
             - 127.0.0.0/24
+            - 10.0.0.0/8
             - 172.16.0.0/12
+            - 192.168.0.0/16
           admin_listen:
             ip: 0.0.0.0
             port: 9180

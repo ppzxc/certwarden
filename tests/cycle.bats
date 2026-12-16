@@ -408,3 +408,78 @@ cw_test_write_cycle_env() {
   run bin/certwarden run-cycles "$CW_CYCLE_TMP/empty-domain-sets"
   [ "$status" -eq 2 ]
 }
+
+@test "run-cycles: mid-file .env failure aborts that Domain set without calling run-cycle" {
+  cw_test_fake_acme_success
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  base_url=${CERTWARDEN_APISIX_ADMIN_URL%/ssls/1}
+  domain_sets=$CW_CYCLE_TMP/domain-sets-mid-fail
+  mkdir -p "$domain_sets"
+  {
+    printf 'CERTWARDEN_RENEW_THRESHOLD_DAYS=$(false)\n'
+    printf 'CERTWARDEN_DOMAINS=midfail.nanoit.kr\n'
+    printf 'CERTWARDEN_ETCD_LOCK_KEY=/locks/certwarden/1\n'
+    printf 'CERTWARDEN_APISIX_ADMIN_URL=%s\n' "$base_url/ssls/1"
+    printf 'CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test\n'
+    printf 'CERTWARDEN_ACME_SERVER=https://pebble:14000/dir\n'
+    printf 'CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv\n'
+  } > "$domain_sets/01-mid-fail.env"
+  cw_test_write_cycle_env "$domain_sets/02-good.env" \
+    good.nanoit.kr /locks/certwarden/2 "$base_url/ssls/2" 1
+
+  run bin/certwarden run-cycles "$domain_sets"
+  [ "$status" -ne 0 ]
+  [ -z "$(cw_test_issued_json 1)" ]
+  [ -z "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" get /locks/certwarden/1 --print-value-only)" ]
+  issued2=$(cw_test_issued_json 2)
+  printf '%s' "$issued2" | jq -e '(.fullchain | length) > 0' > /dev/null
+}
+
+@test "run-cycles: SIGTERM forwards to active child, releases lock, and stops batch" {
+  mkdir -p "$CW_CYCLE_TMP/bin"
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+if [ "${1:-}" = "--issue" ]; then
+  printf 'started\n' > "$CW_ACME_SENTINEL"
+  sleep 0.4
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  base_url=${CERTWARDEN_APISIX_ADMIN_URL%/ssls/1}
+  domain_sets=$CW_CYCLE_TMP/domain-sets-sigterm
+  mkdir -p "$domain_sets"
+  cw_test_write_cycle_env "$domain_sets/01-first.env" \
+    first.nanoit.kr /locks/certwarden/1 "$base_url/ssls/1" 1
+  cw_test_write_cycle_env "$domain_sets/02-second.env" \
+    second.nanoit.kr /locks/certwarden/2 "$base_url/ssls/2" 1
+
+  sh "$CERTWARDEN_ROOT/bin/certwarden" run-cycles "$domain_sets" \
+    > "$CW_CYCLE_TMP/run-cycles-term.log" 2>&1 &
+  pid=$!
+  i=0
+  while [ ! -e "$CW_ACME_SENTINEL" ]; do
+    i=$((i + 1))
+    if [ "$i" -gt 100 ]; then
+      kill "$pid" 2> /dev/null || true
+      wait "$pid" 2> /dev/null || true
+      return 1
+    fi
+    sleep 0.05
+  done
+
+  kill -TERM "$pid"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 143 ]
+  [ -z "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" get /locks/certwarden/1 --print-value-only)" ]
+  [ -z "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_issued_json 2)" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+}

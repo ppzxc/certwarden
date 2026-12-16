@@ -301,7 +301,10 @@ assert_bridge_jq 'bridge override APISIX config must reach etcd via host.docker.
     | contains("http://host.docker.internal:2379")
       and contains("ip: 0.0.0.0")
       and contains("port: 9180")
+      and contains("127.0.0.0/24")
+      and contains("10.0.0.0/8")
       and contains("172.16.0.0/12")
+      and contains("192.168.0.0/16")
       and contains("admin_key_required: true")'
 assert_bridge_jq 'bridge override must keep Certwarden template environment' \
   --slurpfile expected "$tmp/expected-env.json" \
