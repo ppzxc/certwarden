@@ -70,6 +70,7 @@ feature document has the same four H2 sections as the single-Node documents:
 | --- | --- | --- |
 | [Cluster first issuance](cluster-issuance.md) | `drive issuance` | One Node issues one Domain set Certificate; one issued copy and one SSL resource appear; all three APISIXes serve it. |
 | [Cluster domain expansion](cluster-domain-expansion.md) | `drive domain-expansion` | A one-domain Certificate is replaced by a two-domain Certificate; one SSL resource and all three APISIX endpoints carry both SNIs. |
+| Multi-Domain set HA (`tests/e2e/cluster/scenarios/multi-domain-ha.sh`) | `drive multi-domain-ha` | Two independent Domain sets contend concurrently with separate locks, pre-seeded SSL resources stay keep without an issued copy, and renewal rotates only the targeted SSL resource. |
 | [Cluster contention](cluster-contention.md) | `drive contention` | Three Cycles start together, one leader writes, and the other Nodes keep/renew without duplicate writes. |
 | [Cluster renewal](cluster-renewal.md) | `drive all` / `drive renewal` | A third Node renews through DNS-01 and all APISIXes replace the old fingerprint. |
 | [Cluster deploy-only recovery](cluster-deploy-only-recovery.md) | `scenario cross-node-deploy-recovery` | A different Node deploys the shared issued copy without ACME after the writer is interrupted. |
@@ -140,6 +141,7 @@ any other column. “Not in this harness” is an explicit gap, not a pass.
 | --- | --- | --- | --- | --- | --- |
 | First issuance and propagation | Cluster harness contracts only; no live ACME | Not applicable | Live `drive issuance`; one Certificate/issued copy/SSL resource and three serving endpoints | Not proven; blocked | Not proven; manual gate |
 | Domain expansion | Domain-set/SNI contracts; no live ACME | Single-Node domain expansion is separate | Live `drive domain-expansion`; one SSL resource and all three APISIX endpoints carry both SNIs | Not proven; blocked | Not proven; manual gate |
+| Multi-Domain set HA | Multi-Domain set/pre-seeded keep contracts; no live ACME | Not applicable | Live `drive multi-domain-ha`; two independent SSL resources, pre-seeded keep, isolated renewal | Not proven; blocked | Not proven; manual gate |
 | Contention and role handoff | Concurrent launch/role/redaction contracts; no live ACME | Not applicable | Live `drive contention`, `drive keep`, `drive renewal`; one leader, non-leaders exit 0 | Not proven; blocked | Not proven; manual gate |
 | Renewal | Renewal/expiry contracts; no live ACME | Single-Node renewal is separate | Live `drive all`; DNS-01 renewal and all three APISIX fingerprints change | Not proven; blocked | Not proven; manual gate |
 | Deploy-only recovery | Issued-copy/fencing/Admin proxy contracts; no live ACME | Single-Node recovery is separate | Live `scenario cross-node-deploy-recovery`; different Node deploys without ACME | Not proven; blocked | Not proven; manual gate |

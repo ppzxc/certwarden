@@ -104,6 +104,27 @@ teardown() {
   [ "$status" -eq 0 ]
 }
 
+@test "cluster scenario loader registers multi-domain-ha" {
+  run command -v cw_scenario_cluster_multi_domain_ha
+  [ "$status" -eq 0 ]
+}
+
+@test "multi-domain-ha tier metadata matches its drive entrypoint" {
+  run jq -e '
+    .schema == 1
+    and .scenario == "multi-domain-ha"
+    and .script == "multi-domain-ha.sh"
+    and .issue == 38
+    and .tier == "nightly"
+    and .manual == true
+    and .topology == "single-host-3-node-simulation"
+    and .simulation == true
+    and (.entrypoints | index("sh tests/e2e/cluster/run.sh drive multi-domain-ha"))
+    and (.assertions | length) > 0
+  ' "$CW_E2E_SCENARIO_DIR/multi-domain-ha.tier.json"
+  [ "$status" -eq 0 ]
+}
+
 @test "restart scenarios renew after preserved-state checks" {
   grep -q 'cw_scenario_restart_renew' \
     "$CERTWARDEN_ROOT/tests/e2e/cluster/scenarios/restart-helpers.sh"

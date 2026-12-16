@@ -227,6 +227,11 @@ endpoints on the expanded Certificate, and a clear lock. The scenario resets
 its disposable SSL/issued state before starting and is run last in the nightly
 matrix.
 
+`multi-domain-ha` drives two independent Domain sets (`ssls/1` and `ssls/2`)
+with separate etcd locks across all three Nodes, verifies pre-seeded keep
+behavior without `/certwarden/issued/2`, and checks that renewing one SSL
+resource leaves the sibling SSL resource untouched.
+
 Evidence is under `scenarios/<name>/`: `result.json` (duration, timeout,
 result, simulation label), `before/` and `after/snapshot.json` (serving
 fingerprint, issued metadata, per-APISIX SSL metadata, container IDs,

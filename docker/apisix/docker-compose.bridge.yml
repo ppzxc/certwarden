@@ -1,0 +1,73 @@
+# Target: APISIX on external Docker bridge networks (frontend/backend) with
+# host-networked etcd and one-shot host-networked Certwarden.
+# Run with docker/apisix/docker-compose.yml (and optionally docker-compose.release.yml):
+#   docker compose --env-file .env \
+#     -f docker/apisix/docker-compose.yml \
+#     -f docker/apisix/docker-compose.bridge.yml up -d
+#   docker compose --env-file .env \
+#     -f docker/apisix/docker-compose.yml \
+#     -f docker/apisix/docker-compose.bridge.yml run --rm certwarden
+services:
+  etcd:
+    # Bind client port on 0.0.0.0 so bridge-networked APISIX can reach
+    # host.docker.internal:2379; protect 2379/2380 via host firewall rules.
+    command: !override
+      - /usr/local/bin/etcd
+      - --name=default
+      - --data-dir=/var/lib/etcd
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://127.0.0.1:2379
+      - --listen-peer-urls=http://127.0.0.1:2380
+      - --initial-advertise-peer-urls=http://127.0.0.1:2380
+      - --initial-cluster=default=http://127.0.0.1:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=certwarden-node
+
+  apisix:
+    network_mode: !reset null
+    networks:
+      - frontend
+      - backend
+    ports:
+      - "80:9080"
+      - "443:9443"
+      - "127.0.0.1:9180:9180"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  frontend:
+    external: true
+  backend:
+    external: true
+
+configs:
+  apisix-config:
+    content: |
+      deployment:
+        role: traditional
+        role_traditional:
+          config_provider: etcd
+        etcd:
+          host:
+            - "http://host.docker.internal:2379"
+          prefix: /apisix
+        admin:
+          admin_key_required: true
+          admin_key:
+            - name: admin
+              key: "${CERTWARDEN_APISIX_ADMIN_KEY:?set CERTWARDEN_APISIX_ADMIN_KEY in .env}"
+              role: admin
+          allow_admin:
+            - 127.0.0.0/24
+            - 172.16.0.0/12
+          admin_listen:
+            ip: 0.0.0.0
+            port: 9180
+      apisix:
+        node_listen: 9080
+        enable_admin: true
+        ssl:
+          enable: true
+          listen:
+            - port: 9443

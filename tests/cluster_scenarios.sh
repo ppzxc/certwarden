@@ -96,7 +96,7 @@ grep -q 'apisix-failure' "$root/tests/e2e/cluster/run.sh" ||
   fail "run.sh help does not mention apisix-failure"
 grep -q 'ca-dns-failure' "$root/tests/e2e/cluster/run.sh" ||
   fail "run.sh help does not mention ca-dns-failure"
-for module in common.sh fingerprint.sh apisix-failure.sh ca-dns-failure.sh domain-expansion.sh restart-helpers.sh restart-bodies.sh restart-matrix.sh; do
+for module in common.sh fingerprint.sh apisix-failure.sh ca-dns-failure.sh domain-expansion.sh multi-domain-ha.sh restart-helpers.sh restart-bodies.sh restart-matrix.sh; do
   grep -q "scenarios/$module" "$root/tests/e2e/cluster/harness.sh" ||
     fail "cluster harness does not load $module"
 done

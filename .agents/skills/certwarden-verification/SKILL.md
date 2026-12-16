@@ -231,6 +231,7 @@ sh tests/e2e/cluster/run.sh scenario all       # every scenario
 sh tests/e2e/cluster/run.sh drive etcd-quorum-nightly
 sh tests/e2e/cluster/run.sh drive restart-matrix
 sh tests/e2e/cluster/run.sh drive domain-expansion
+sh tests/e2e/cluster/run.sh drive multi-domain-ha
 ```
 
 The one-shot wrappers are:
@@ -243,7 +244,7 @@ make test-e2e-cluster-nightly
 
 `drive all` is the PR core and excludes nightly/manual scenarios. `nightly`
 runs the PR core, #19 failure recovery, #20 scenarios, #21 quorum matrix, #23
-restart matrix, and domain expansion. `run.sh nightly` defaults to the
+restart matrix, domain expansion, and `multi-domain-ha` (#38). `run.sh nightly` defaults to the
 non-manual scenario group; set `CW_E2E_NIGHTLY_INCLUDE_MANUAL=1` to include
 the manual timing-sensitive scenario. The local `make test-e2e-cluster-nightly`
 wrapper sets that variable to `1` unless the caller overrides it. Scheduled CI

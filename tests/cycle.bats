@@ -303,3 +303,108 @@ EOF
     '.body | fromjson | .key == $key and .cert == $cert and .snis == ["example.com"]' \
     > /dev/null
 }
+
+@test "run-cycle: pre-seeded valid SSL resource without issued copy stays keep" {
+  cw_test_admin_respond_serving_cert
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(cw_test_issued_json 1)" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: keep ignores ACME server URL switch while existing Certificate exceeds threshold" {
+  cw_test_admin_respond_serving_cert
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://acme-v02.api.letsencrypt.org/directory
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 0 ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(cw_test_admin_put_requests)" ]
+  cw_test_lock_is_clear
+}
+
+cw_test_write_cycle_env() {
+  _cw_env_path=$1
+  _cw_env_domains=$2
+  _cw_env_lock=$3
+  _cw_env_url=$4
+  _cw_env_with_acme=${5:-1}
+  {
+    printf 'CERTWARDEN_DOMAINS=%s\n' "$_cw_env_domains"
+    printf 'CERTWARDEN_ETCD_LOCK_KEY=%s\n' "$_cw_env_lock"
+    printf 'CERTWARDEN_APISIX_ADMIN_URL=%s\n' "$_cw_env_url"
+    if [ "$_cw_env_with_acme" -eq 1 ]; then
+      printf 'CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test\n'
+      printf 'CERTWARDEN_ACME_SERVER=https://pebble:14000/dir\n'
+      printf 'CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv\n'
+    fi
+  } > "$_cw_env_path"
+}
+
+@test "run-cycles: runs multiple Domain sets independently even when one lock is held" {
+  cw_test_fake_acme_success
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+  etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
+    --dial-timeout=1s --command-timeout=4s \
+    put /locks/certwarden/1 other-cycle > /dev/null
+
+  base_url=${CERTWARDEN_APISIX_ADMIN_URL%/ssls/1}
+  domain_sets=$CW_CYCLE_TMP/domain-sets
+  mkdir -p "$domain_sets"
+  cw_test_write_cycle_env "$domain_sets/01-funa.env" \
+    funa.nanoit.kr /locks/certwarden/1 "$base_url/ssls/1" 1
+  cw_test_write_cycle_env "$domain_sets/02-node.env" \
+    'ns0325.nanoit.kr,*.ns0325.nanoit.kr' /locks/certwarden/2 "$base_url/ssls/2" 1
+
+  run bin/certwarden run-cycles "$domain_sets"
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | grep -q '점유'
+  [ -z "$(cw_test_issued_json 1)" ]
+  issued2=$(cw_test_issued_json 2)
+  printf '%s' "$issued2" | jq -e '(.key | length) > 0 and (.fullchain | length) > 0' > /dev/null
+  put=$(cw_test_admin_put_requests)
+  printf '%s' "$put" | jq -e '
+    .path == "/apisix/admin/ssls/2"
+    and (.body | fromjson | .snis == ["ns0325.nanoit.kr", "*.ns0325.nanoit.kr"])
+  ' > /dev/null
+  [ -z "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" get /locks/certwarden/2 --print-value-only)" ]
+}
+
+@test "run-cycles: failure in one Domain set runs remaining Domain sets and exits 2" {
+  cw_test_fake_acme_success
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 200 '{"value":{}}'
+
+  base_url=${CERTWARDEN_APISIX_ADMIN_URL%/ssls/1}
+  domain_sets=$CW_CYCLE_TMP/domain-sets-partial
+  mkdir -p "$domain_sets"
+  cw_test_write_cycle_env "$domain_sets/01-bad.env" \
+    bad.nanoit.kr /locks/certwarden/bad "$base_url/ssls/bad" 0
+  cw_test_write_cycle_env "$domain_sets/02-good.env" \
+    good.nanoit.kr /locks/certwarden/good "$base_url/ssls/good" 1
+
+  run bin/certwarden run-cycles "$domain_sets"
+  [ "$status" -eq 2 ]
+  [ -z "$(cw_test_issued_json bad)" ]
+  issued_good=$(cw_test_issued_json good)
+  printf '%s' "$issued_good" | jq -e '(.fullchain | length) > 0' > /dev/null
+}
+
+@test "run-cycles: rejects missing argument, missing dir, and empty dir" {
+  run bin/certwarden run-cycles
+  [ "$status" -eq 1 ]
+
+  run bin/certwarden run-cycles "$CW_CYCLE_TMP/does-not-exist"
+  [ "$status" -eq 2 ]
+
+  mkdir -p "$CW_CYCLE_TMP/empty-domain-sets"
+  run bin/certwarden run-cycles "$CW_CYCLE_TMP/empty-domain-sets"
+  [ "$status" -eq 2 ]
+}

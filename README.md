@@ -20,6 +20,7 @@ docker/
   apisix/
     Dockerfile
     docker-compose.yml
+    docker-compose.bridge.yml
     docker-compose.release.yml
     certwarden.env.example
 ```
@@ -112,6 +113,34 @@ certwarden` is required after code or configuration-key changes so the
 Compose profile keeps the one-shot Certwarden service out of `up -d`. Each
 **Node** needs its own host, etcd membership, and APISIX instance. See
 `docker/apisix/certwarden.env.example` for the configuration reference.
+
+### Bridge-networked APISIX and multi-Domain set HA
+
+When application services stay isolated on an external Docker `backend` bridge
+network alongside an external `frontend` network, layer
+`docker/apisix/docker-compose.bridge.yml` over `docker-compose.yml` (and
+optionally `docker-compose.release.yml`) so APISIX joins `frontend`/`backend`,
+publishes Admin strictly on `127.0.0.1:9180`, and reaches host `etcd` through
+`host.docker.internal:2379`. The override binds `etcd` client listen URLs on
+`0.0.0.0:2379`; restrict ports `2379` and `2380` on the host firewall to the
+cluster **Node**s.
+
+To manage multiple independent **Domain set**s in HA across all **Node**s,
+place one `*.env` file per **SSL resource** in a directory (each with a
+distinct `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`, and
+`CERTWARDEN_APISIX_ADMIN_URL`) and mount it to run `certwarden run-cycles
+<domain-sets-dir>`. Each `.env` executes in an isolated `run-cycle` process.
+
+> [!CAUTION]
+> Because reconciliation checks only `notAfter` on the serving
+> **Certificate** (ADR-0006), switching `CERTWARDEN_ACME_SERVER` from staging
+> to production will keep a 90-day staging **Certificate** until the **Renewal
+> threshold** is reached. Run staging verification only against a separate
+> non-serving test **SSL resource** and test lock key, delete staging test
+> resources after verification, pre-seed live **SSL resource**s with valid
+> production **Certificate**s if migrating from another proxy, and enable
+> production `CERTWARDEN_ACME_SERVER` on live **SSL resource**s only after all
+> **Node**s pass cutover checks.
 
 ### Configuration keys
 

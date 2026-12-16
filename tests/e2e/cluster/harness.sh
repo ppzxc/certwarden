@@ -201,6 +201,9 @@ cw_cmd_nightly() {
   if [ "$_cw_nightly_rc" -eq 0 ]; then
     cw_cmd_drive domain-expansion || _cw_nightly_rc=$?
   fi
+  if [ "$_cw_nightly_rc" -eq 0 ]; then
+    cw_cmd_drive multi-domain-ha || _cw_nightly_rc=$?
+  fi
   if [ "${CW_E2E_ALL_OWNS:-0}" = 1 ]; then
     cw_cmd_collect || true
   fi
@@ -325,6 +328,7 @@ cw_cluster_load_scenarios() {
     "$CW_E2E_CLUSTER_DIR"/scenarios/apisix-failure.sh \
     "$CW_E2E_CLUSTER_DIR"/scenarios/ca-dns-failure.sh \
     "$CW_E2E_CLUSTER_DIR"/scenarios/domain-expansion.sh \
+    "$CW_E2E_CLUSTER_DIR"/scenarios/multi-domain-ha.sh \
     "$CW_E2E_CLUSTER_DIR"/scenarios/restart-helpers.sh \
     "$CW_E2E_CLUSTER_DIR"/scenarios/restart-bodies.sh \
     "$CW_E2E_CLUSTER_DIR"/scenarios/restart-matrix.sh

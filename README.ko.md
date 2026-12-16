@@ -20,6 +20,7 @@ docker/
   apisix/
     Dockerfile
     docker-compose.yml
+    docker-compose.bridge.yml
     docker-compose.release.yml
     certwarden.env.example
 ```
@@ -108,6 +109,29 @@ docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm cert
 certwarden`을 다시 실행해야 한다. `cycle` Compose 프로필은 일회성 Certwarden
 서비스를 `up -d`에서 제외한다. 각 **Node**에는 자체 호스트, etcd 멤버십, APISIX
 인스턴스가 필요하다. 설정 참고는 `docker/apisix/certwarden.env.example`을 본다.
+
+### 브릿지 네트워크 APISIX와 다중 Domain set HA
+
+애플리케이션 서버가 외부 `backend` Docker 브릿지 네트워크에 격리돼 있을 때는
+`docker/apisix/docker-compose.bridge.yml` 오버라이드를 함께 사용해 APISIX만
+`frontend`/`backend` 네트워크에 붙이고 Admin API는 `127.0.0.1:9180`에만
+바인딩한다. 오버라이드는 브릿지 APISIX가 `host.docker.internal:2379`로 접속할 수
+있도록 `etcd` 클라이언트 포트를 `0.0.0.0:2379`에 바인딩하므로 호스트 방화벽으로
+`2379`/`2380` 접근을 클러스터 **Node**로만 제한해야 한다.
+
+여러 독립 **Domain set**을 전 **Node**에서 HA로 관리하려면 각 **SSL resource**마다
+별도의 `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`,
+`CERTWARDEN_APISIX_ADMIN_URL`을 지정한 `*.env` 파일들을 한 디렉터리에 두고
+`certwarden run-cycles <domain-sets-dir>`로 실행한다.
+
+> [!CAUTION]
+> 만료 판단은 서빙 중인 **Certificate**의 `notAfter`만 검사하므로(ADR-0006),
+> 스테이징 URL에서 프로덕션 URL로 바꾸더라도 90일 스테이징 **Certificate**가
+> 이미 들어 있으면 **Renewal threshold** 전까지 `keep`된다. 따라서 스테이징
+> 검증은 반드시 비서빙 테스트 **SSL resource**와 별도 락 키로 수행한 뒤 삭제하고,
+> 기존 프록시 전환 시에는 유효한 운영 **Certificate**를 먼저 선적재하며, 전
+> **Node** 전환 검증이 끝난 뒤에만 운영 **SSL resource**에 프로덕션
+> `CERTWARDEN_ACME_SERVER`를 활성화한다.
 
 ### 설정 키
 

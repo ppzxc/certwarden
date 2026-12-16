@@ -15,6 +15,65 @@ export CERTWARDEN_ROOT
 
 # shellcheck disable=SC1091
 . "$CERTWARDEN_ROOT/lib/common.sh"
+
+_cw_usage() {
+  _cw_err "usage: certwarden run-cycle | run-cycles <domain-sets-dir>"
+}
+
+_cw_run_cycles() {
+  _cw_ds_dir=$1
+  if [ ! -d "$_cw_ds_dir" ]; then
+    _cw_err "domain-sets directory not found: $_cw_ds_dir"
+    return 2
+  fi
+  _cw_ds_found=0
+  _cw_ds_rc=0
+  for _cw_ds_file in "$_cw_ds_dir"/*.env; do
+    [ -f "$_cw_ds_file" ] || continue
+    _cw_ds_found=1
+    _cw_ds_cycle_rc=0
+    (
+      set -a
+      # shellcheck disable=SC1090
+      . "$_cw_ds_file"
+      set +a
+      exec "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+    ) || _cw_ds_cycle_rc=$?
+    if [ "$_cw_ds_cycle_rc" -ne 0 ]; then
+      _cw_err "Domain set Cycle failed ($_cw_ds_cycle_rc): $_cw_ds_file"
+      if [ "$_cw_ds_rc" -eq 0 ]; then
+        _cw_ds_rc=$_cw_ds_cycle_rc
+      fi
+    fi
+  done
+  if [ "$_cw_ds_found" -eq 0 ]; then
+    _cw_err "no .env files in $_cw_ds_dir"
+    return 2
+  fi
+  return "$_cw_ds_rc"
+}
+
+case ${1:-} in
+  run-cycle)
+    if [ "$#" -ne 1 ]; then
+      _cw_usage
+      exit 1
+    fi
+    ;;
+  run-cycles)
+    if [ "$#" -ne 2 ] || [ -z "${2:-}" ]; then
+      _cw_usage
+      exit 1
+    fi
+    _cw_run_cycles "$2"
+    exit $?
+    ;;
+  *)
+    _cw_usage
+    exit 1
+    ;;
+esac
+
 # shellcheck disable=SC1091
 . "$CERTWARDEN_ROOT/lib/lock.sh"
 # shellcheck disable=SC1091
@@ -54,11 +113,6 @@ _cw_cycle_signal_trap() {
 trap _cw_cycle_exit_trap EXIT
 trap '_cw_cycle_signal_trap 130' INT
 trap '_cw_cycle_signal_trap 143' TERM
-
-if [ "$#" -ne 1 ] || [ "$1" != "run-cycle" ]; then
-  _cw_err "usage: certwarden run-cycle"
-  exit 1
-fi
 
 status=0
 # shellcheck disable=SC2119
