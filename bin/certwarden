@@ -24,11 +24,11 @@ _cw_ds_child_pid=
 
 # shellcheck disable=SC2329
 _cw_run_cycles_abort() {
-  _cw_ds_sig=$1
-  _cw_ds_abort_rc=$2
+  _cw_ds_abort_rc=$1
   trap - INT TERM
   if [ -n "$_cw_ds_child_pid" ]; then
-    kill "-$_cw_ds_sig" "$_cw_ds_child_pid" 2> /dev/null || true
+    # A background child of a non-interactive shell ignores SIGINT.
+    kill -TERM "$_cw_ds_child_pid" 2> /dev/null || true
     wait "$_cw_ds_child_pid" 2> /dev/null || true
     _cw_ds_child_pid=
   fi
@@ -44,8 +44,8 @@ _cw_run_cycles() {
   _cw_ds_found=0
   _cw_ds_rc=0
   _cw_ds_child_pid=
-  trap '_cw_run_cycles_abort INT 130' INT
-  trap '_cw_run_cycles_abort TERM 143' TERM
+  trap '_cw_run_cycles_abort 130' INT
+  trap '_cw_run_cycles_abort 143' TERM
   for _cw_ds_file in "$_cw_ds_dir"/*.env; do
     [ -f "$_cw_ds_file" ] || continue
     _cw_ds_found=1
@@ -54,7 +54,21 @@ _cw_run_cycles() {
       *) _cw_ds_file=./$_cw_ds_file ;;
     esac
     _cw_ds_cycle_rc=0
-    sh -aeuc '
+    sh -euc '
+      _cw_ds_common=$CERTWARDEN_ROOT/lib/common.sh
+      _cw_ds_inherited=${CERTWARDEN_DOMAINS:-}
+      _cw_ds_load_trap() {
+        _cw_ds_load_rc=$?
+        [ "$_cw_ds_load_rc" -ne 0 ] || exit 0
+        _cw_ds_domains=${CERTWARDEN_DOMAINS:-}
+        [ "$_cw_ds_domains" != "$_cw_ds_inherited" ] || _cw_ds_domains=
+        . "$_cw_ds_common"
+        _cw_cycle_failed_event "" config "$_cw_ds_load_rc" "$_cw_ds_domains"
+        exit "$_cw_ds_load_rc"
+      }
+      trap _cw_ds_load_trap EXIT
+      trap "exit 143" TERM
+      set -a
       . "$1"
       exec "$2" run-cycle
     ' sh "$_cw_ds_file" "$CERTWARDEN_ROOT/bin/certwarden" &
@@ -121,6 +135,9 @@ _cw_cycle_cleanup() {
 _cw_cycle_exit_trap() {
   _cw_cycle_status=$?
   trap - EXIT INT TERM
+  if [ "$_cw_cycle_status" -ne 0 ]; then
+    _cw_cycle_failed_event "$action" "$stage" "$_cw_cycle_status" "${CERTWARDEN_DOMAINS:-}"
+  fi
   _cw_cycle_cleanup
   exit "$_cw_cycle_status"
 }
@@ -129,10 +146,13 @@ _cw_cycle_exit_trap() {
 _cw_cycle_signal_trap() {
   _cw_cycle_status=$1
   trap - EXIT INT TERM
+  _cw_cycle_failed_event "$action" "$stage" "$_cw_cycle_status" "${CERTWARDEN_DOMAINS:-}"
   _cw_cycle_cleanup
   exit "$_cw_cycle_status"
 }
 
+stage=lock
+action=
 trap _cw_cycle_exit_trap EXIT
 trap '_cw_cycle_signal_trap 130' INT
 trap '_cw_cycle_signal_trap 143' TERM
@@ -155,9 +175,11 @@ if [ "$status" -ne 0 ]; then
   exit 2
 fi
 
+stage=reconcile
 status=0
 action=$(cw_deploy_reconcile) || status=$?
 if [ "$status" -ne 0 ]; then
+  action=
   exit 2
 fi
 
@@ -165,12 +187,14 @@ case $action in
   keep | deployed)
     ;;
   issue | renew)
+    stage=acme
     status=0
     _cw_acme_issue || status=$?
     if [ "$status" -ne 0 ]; then
       exit 2
     fi
 
+    stage=lock
     _cw_cycle_fencing_key=${CERTWARDEN_ETCD_LOCK_KEY:-/locks/certwarden}
     _cw_cycle_fencing_token=
     status=0
@@ -181,6 +205,7 @@ case $action in
       exit 2
     fi
 
+    stage=publish
     status=0
     cw_deploy_publish \
       "$_cw_acme_key_file" \
@@ -193,10 +218,12 @@ case $action in
     fi
     ;;
   *)
+    action=
     exit 2
     ;;
 esac
 
+stage=lock
 status=0
 # shellcheck disable=SC2119
 _cw_lock_release || status=$?

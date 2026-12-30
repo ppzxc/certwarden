@@ -46,6 +46,10 @@ cw_test_lock_is_clear() {
   esac
 }
 
+cw_test_events() {
+  printf '%s\n' "$1" | grep -F CERTWARDEN_EVENT || true
+}
+
 cw_test_fake_acme_success() {
   cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
 #!/bin/sh
@@ -198,6 +202,8 @@ EOF
 
   run bin/certwarden run-cycle
   [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=issue stage=publish rc=2 domains=example.com' ]
   [ -e "$CW_ACME_SENTINEL" ]
   [ -z "$(cw_test_issued_json 1)" ]
   [ -z "$(cw_test_admin_put_requests)" ]
@@ -213,8 +219,10 @@ EOF
   CERTWARDEN_ACME_DNS_HOOK=dns_challtestsrv
   export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK
 
-  run bin/certwarden run-cycle
+  run --separate-stderr bin/certwarden run-cycle
   [ "$status" -eq 2 ]
+  [ "$stderr" = \
+    'CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
   [ -e "$CW_ACME_SENTINEL" ]
   [ -z "$(ls -A "$TMPDIR")" ]
   cw_test_lock_is_clear
@@ -261,6 +269,8 @@ EOF
   status=0
   wait "$pid" || status=$?
   [ "$status" -eq 143 ]
+  [ "$(cw_test_events "$(cat "$CW_CYCLE_TMP/signal.log")")" = \
+    'CERTWARDEN_EVENT result=failed action=issue stage=acme rc=143 domains=example.com' ]
   cw_test_lock_is_clear
 }
 
@@ -281,6 +291,68 @@ EOF
   export PATH
 
   run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=keep stage=lock rc=2 domains=example.com' ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: lock failure event ignores inherited action and stage" {
+  run env action=renew stage=publish CERTWARDEN_ETCD_ENDPOINTS= bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=lock rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: publish failure event names the renew action" {
+  cw_test_fake_acme_success
+  cw_test_admin_respond_serving_cert
+  cw_test_admin_respond_put 500 '{}'
+  CERTWARDEN_RENEW_THRESHOLD_DAYS=99999
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  export CERTWARDEN_RENEW_THRESHOLD_DAYS CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=renew stage=publish rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: deploy-only failure event reports the reconcile stage" {
+  cw_test_seed_issued 1 key cert 100
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  cw_test_admin_respond_put 500 '{}'
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -n "$(cw_test_admin_put_requests)" ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=reconcile rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: failure event keeps crafted domains on one line" {
+  mkdir "$CW_CYCLE_TMP/glob"
+  touch "$CW_CYCLE_TMP/glob/www.example.com"
+  cd "$CW_CYCLE_TMP/glob"
+  CERTWARDEN_DOMAINS=$' example.com ,\t*.example.com \r\nCERTWARDEN_EVENT result=failed '
+  run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=reconcile rc=2 domains=example.com,*.example.comCERTWARDEN_EVENTresult=failed' ]
+
+  CERTWARDEN_DOMAINS=$' \n '
+  run "$CERTWARDEN_ROOT/bin/certwarden" run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=reconcile rc=2 domains=unknown' ]
+}
+
+@test "run-cycle: a broken stderr pipe keeps the exit code and releases the lock" {
+  cw_test_admin_respond 500 '{}'
+
+  status=0
+  bin/certwarden run-cycle 2> >(:) || status=$?
   [ "$status" -eq 2 ]
   cw_test_lock_is_clear
 }
@@ -366,6 +438,7 @@ cw_test_write_cycle_env() {
   run bin/certwarden run-cycles "$domain_sets"
   [ "$status" -eq 0 ]
   printf '%s' "$output" | grep -q '점유'
+  [ -z "$(cw_test_events "$output")" ]
   [ -z "$(cw_test_issued_json 1)" ]
   issued2=$(cw_test_issued_json 2)
   printf '%s' "$issued2" | jq -e '(.key | length) > 0 and (.fullchain | length) > 0' > /dev/null
@@ -392,6 +465,8 @@ cw_test_write_cycle_env() {
 
   run bin/certwarden run-cycles "$domain_sets"
   [ "$status" -eq 2 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=bad.nanoit.kr' ]
   [ -z "$(cw_test_issued_json bad)" ]
   issued_good=$(cw_test_issued_json good)
   printf '%s' "$issued_good" | jq -e '(.fullchain | length) > 0' > /dev/null
@@ -400,13 +475,16 @@ cw_test_write_cycle_env() {
 @test "run-cycles: rejects missing argument, missing dir, and empty dir" {
   run bin/certwarden run-cycles
   [ "$status" -eq 1 ]
+  [ -z "$(cw_test_events "$output")" ]
 
   run bin/certwarden run-cycles "$CW_CYCLE_TMP/does-not-exist"
   [ "$status" -eq 2 ]
+  [ -z "$(cw_test_events "$output")" ]
 
   mkdir -p "$CW_CYCLE_TMP/empty-domain-sets"
   run bin/certwarden run-cycles "$CW_CYCLE_TMP/empty-domain-sets"
   [ "$status" -eq 2 ]
+  [ -z "$(cw_test_events "$output")" ]
 }
 
 @test "run-cycles: mid-file .env failure aborts that Domain set without calling run-cycle" {
@@ -428,9 +506,17 @@ cw_test_write_cycle_env() {
   } > "$domain_sets/01-mid-fail.env"
   cw_test_write_cycle_env "$domain_sets/02-good.env" \
     good.nanoit.kr /locks/certwarden/2 "$base_url/ssls/2" 1
+  {
+    printf 'CERTWARDEN_DOMAINS="late.nanoit.kr, $CERTWARDEN_DOMAINS"\n'
+    printf 'require_file() { [ -f "$1" ]; }\n'
+    printf 'require_file /nonexistent\n'
+  } > "$domain_sets/03-late-fail.env"
 
   run bin/certwarden run-cycles "$domain_sets"
   [ "$status" -ne 0 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=config rc=1 domains=unknown
+CERTWARDEN_EVENT result=failed action=unknown stage=config rc=1 domains=late.nanoit.kr,example.com' ]
   [ -z "$(cw_test_issued_json 1)" ]
   [ -z "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" get /locks/certwarden/1 --print-value-only)" ]
   issued2=$(cw_test_issued_json 2)
@@ -478,8 +564,44 @@ EOF
   status=0
   wait "$pid" || status=$?
   [ "$status" -eq 143 ]
+  [ "$(cw_test_events "$(cat "$CW_CYCLE_TMP/run-cycles-term.log")")" = \
+    'CERTWARDEN_EVENT result=failed action=issue stage=acme rc=143 domains=first.nanoit.kr' ]
   [ -z "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" get /locks/certwarden/1 --print-value-only)" ]
   [ -z "$(cw_test_issued_json 1)" ]
   [ -z "$(cw_test_issued_json 2)" ]
   [ -z "$(cw_test_admin_put_requests)" ]
+}
+@test "run-cycles: INT or TERM while an env file loads leaves one config event" {
+  domain_sets=$CW_CYCLE_TMP/domain-sets-load-signal
+  mkdir -p "$domain_sets"
+  printf '%s\n' \
+    'CERTWARDEN_DOMAINS=load.nanoit.kr' \
+    'printf "loading\n" > "$CW_ACME_SENTINEL"' \
+    'sleep 0.4' > "$domain_sets/01-load.env"
+
+  # Without job control a background process starts with SIGINT ignored.
+  set -m
+  for case in INT:130 TERM:143; do
+    rm -f "$CW_ACME_SENTINEL"
+    sh "$CERTWARDEN_ROOT/bin/certwarden" run-cycles "$domain_sets" \
+      > "$CW_CYCLE_TMP/load-signal.log" 2>&1 &
+    pid=$!
+    i=0
+    while [ ! -s "$CW_ACME_SENTINEL" ]; do
+      i=$((i + 1))
+      if [ "$i" -gt 100 ]; then
+        kill "$pid" 2> /dev/null || true
+        wait "$pid" 2> /dev/null || true
+        return 1
+      fi
+      sleep 0.05
+    done
+
+    kill "-${case%:*}" "$pid"
+    status=0
+    wait "$pid" || status=$?
+    [ "$status" -eq "${case#*:}" ]
+    [ "$(cw_test_events "$(cat "$CW_CYCLE_TMP/load-signal.log")")" = \
+      'CERTWARDEN_EVENT result=failed action=unknown stage=config rc=143 domains=load.nanoit.kr' ]
+  done
 }

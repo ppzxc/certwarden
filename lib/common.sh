@@ -7,6 +7,14 @@ _cw_err() {
   printf '%s\n' "$*" >&2
 }
 
+_cw_cycle_failed_event() {
+  # The subshell keeps a broken stderr pipe from killing the caller before cleanup.
+  (
+    _cw_event_domains=$(printf '%s' "$4" | tr -d '[:space:]')
+    _cw_err "CERTWARDEN_EVENT result=failed action=${1:-unknown} stage=$2 rc=$3 domains=${_cw_event_domains:-unknown}"
+  ) || true
+}
+
 _cw_die() {
   _cw_err "$*"
   exit 1
