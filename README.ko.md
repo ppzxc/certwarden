@@ -138,6 +138,38 @@ certwarden`을 다시 실행해야 한다. `cycle` Compose 프로필은 일회�
 > **Node** 전환 검증이 끝난 뒤에만 운영 **SSL resource**에 프로덕션
 > `CERTWARDEN_ACME_SERVER`를 활성화한다.
 
+### 실패 이벤트
+
+**Cycle**이 실패하면 Certwarden은 stderr에 다음 형식으로 정확히 한 줄을 쓴다.
+
+```text
+CERTWARDEN_EVENT result=failed action=renew stage=acme rc=2 domains=example.com,*.example.com
+```
+
+로그 수집기가 `CERTWARDEN_EVENT result=failed`로 시작하는 줄에 알림을 보내도록
+설정한다.
+**Cycle**이 성공하거나, 다른 **Cycle**이 **점유** 중이어서 종료 코드 0으로 끝나면
+이벤트를 쓰지 않는다.
+
+| 키 | 값 |
+| --- | --- |
+| `result` | 항상 `failed` |
+| `action` | `keep`, `deployed`, `issue`, `renew` 중 하나; `reconcile` 단계가 성공하기 전에 실패하면 `unknown` |
+| `stage` | 실패한 단계; 아래 표 참고 |
+| `rc` | **Cycle**의 종료 코드 |
+| `domains` | 공백을 모두 없앤 `CERTWARDEN_DOMAINS`; 값이 비었거나 env 파일이 값을 정하기 전에 실패하면 `unknown` |
+
+| 단계 | 하는 일 |
+| --- | --- |
+| `config` | `run-cycles`가 **Domain set**의 env 파일을 읽는다 |
+| `lock` | **Leader** 잠금을 획득, 확인, 해제한다 |
+| `reconcile` | **SSL resource**를 읽고 동작을 정한다. 배포 전용 반영도 여기에 속한다 |
+| `acme` | **Certificate**를 발급하거나 갱신한다 |
+| `publish` | 발급본을 저장하고 **SSL resource**에 기록한다 |
+
+**Cycle**이 SIGKILL로 끝나거나, `run-cycles`가 env 파일을 읽는 중에 신호를 받아
+끝나면 이벤트가 남지 않는다.
+
 ### 설정 키
 
 설정은 환경변수 기반을 유지한다. Docker Compose는 저장소 루트에서

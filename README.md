@@ -145,6 +145,38 @@ callers should terminate the process group if blocking hooks must also abort.
 > production `CERTWARDEN_ACME_SERVER` on live **SSL resource**s only after all
 > **Node**s pass cutover checks.
 
+### Failure events
+
+When a **Cycle** fails, Certwarden writes exactly one line in this format to
+stderr:
+
+```text
+CERTWARDEN_EVENT result=failed action=renew stage=acme rc=2 domains=example.com,*.example.com
+```
+
+Configure the log collector to alert on lines that start with
+`CERTWARDEN_EVENT result=failed`. A **Cycle** writes no event when it succeeds,
+or when it exits 0 because another **Cycle** already holds the **Leader** lock.
+
+| Key | Value |
+| --- | --- |
+| `result` | Always `failed` |
+| `action` | `keep`, `deployed`, `issue`, or `renew`; `unknown` when the **Cycle** fails before the `reconcile` stage succeeds |
+| `stage` | Stage that failed, from the next table |
+| `rc` | Exit code of the **Cycle** |
+| `domains` | `CERTWARDEN_DOMAINS` with all whitespace removed; `unknown` when it is empty or the env file fails before setting it |
+
+| Stage | Work in that stage |
+| --- | --- |
+| `config` | `run-cycles` loads the env file of the **Domain set** |
+| `lock` | Claim, check, or release the **Leader** lock |
+| `reconcile` | Read the **SSL resource** and choose the action, including a deploy-only write |
+| `acme` | Issue or renew the **Certificate** |
+| `publish` | Store the issued copy and write the **SSL resource** |
+
+A **Cycle** leaves no event when SIGKILL ends it, or when a signal ends it while
+`run-cycles` is still loading the env file.
+
 ### Configuration keys
 
 Configuration stays environment-variable based: Docker Compose is invoked with
