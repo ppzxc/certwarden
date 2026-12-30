@@ -506,9 +506,17 @@ cw_test_write_cycle_env() {
   } > "$domain_sets/01-mid-fail.env"
   cw_test_write_cycle_env "$domain_sets/02-good.env" \
     good.nanoit.kr /locks/certwarden/2 "$base_url/ssls/2" 1
+  {
+    printf 'CERTWARDEN_DOMAINS="late.nanoit.kr, $CERTWARDEN_DOMAINS"\n'
+    printf 'require_file() { [ -f "$1" ]; }\n'
+    printf 'require_file /nonexistent\n'
+  } > "$domain_sets/03-late-fail.env"
 
   run bin/certwarden run-cycles "$domain_sets"
   [ "$status" -ne 0 ]
+  [ "$(cw_test_events "$output")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=config rc=1 domains=unknown
+CERTWARDEN_EVENT result=failed action=unknown stage=config rc=1 domains=late.nanoit.kr,example.com' ]
   [ -z "$(cw_test_issued_json 1)" ]
   [ -z "$(etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" get /locks/certwarden/1 --print-value-only)" ]
   issued2=$(cw_test_issued_json 2)
