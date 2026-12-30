@@ -15,6 +15,7 @@ _cw_acme_domains() {
 }
 
 # acme.sh creates its log with the current umask, so the file must exist with mode 0600 first.
+# A default ACL on the directory overrides umask, so chmod the file after creating it too.
 _cw_acme_prepare_log() (
   umask 077
   [ ! -L "$1" ] || exit 1
@@ -24,7 +25,7 @@ _cw_acme_prepare_log() (
       mv -fT "$1" "$1.1" || exit 1
     fi
   fi
-  : >> "$1"
+  : >> "$1" && chmod 600 "$1"
 )
 
 _cw_acme_report_failure() {

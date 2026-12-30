@@ -333,6 +333,24 @@ CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com'
   [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE" "$CERTWARDEN_ACME_LOG_FILE.1")" = $'600\n600' ]
 }
 
+@test "run-cycle: a default ACL on the directory does not widen the ACME log mode" {
+  command -v setfacl > /dev/null || skip "setfacl is not installed"
+  cw_test_fake_acme_failure
+  mkdir "$CW_CYCLE_TMP/acl"
+  setfacl -d -m "u::rwx,g::rwx,o::---,g:$(id -g):rwx" "$CW_CYCLE_TMP/acl"
+  CERTWARDEN_ACME_LOG_FILE=$CW_CYCLE_TMP/acl/acme.log
+  export CERTWARDEN_ACME_LOG_FILE
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE")" = 600 ]
+
+  truncate -s 1048577 "$CERTWARDEN_ACME_LOG_FILE"
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE" "$CERTWARDEN_ACME_LOG_FILE.1")" = $'600\n600' ]
+}
+
 @test "run-cycle: an unusable ACME log file fails before ACME" {
   cw_test_fake_acme_failure
   export CERTWARDEN_ACME_LOG_FILE
