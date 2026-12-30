@@ -164,7 +164,7 @@ or when it exits 0 because another **Cycle** already holds the **Leader** lock.
 | `action` | `keep`, `deployed`, `issue`, or `renew`; `unknown` when the **Cycle** fails before the `reconcile` stage succeeds |
 | `stage` | Stage that failed, from the next table |
 | `rc` | Exit code of the **Cycle** |
-| `domains` | `CERTWARDEN_DOMAINS` with all whitespace removed; `unknown` when it is empty or the env file fails before setting it |
+| `domains` | `CERTWARDEN_DOMAINS` with all whitespace removed; `unknown` when it is empty, or when the env file fails before changing the inherited value |
 
 | Stage | Work in that stage |
 | --- | --- |

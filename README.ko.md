@@ -157,7 +157,7 @@ CERTWARDEN_EVENT result=failed action=renew stage=acme rc=2 domains=example.com,
 | `action` | `keep`, `deployed`, `issue`, `renew` 중 하나; `reconcile` 단계가 성공하기 전에 실패하면 `unknown` |
 | `stage` | 실패한 단계; 아래 표 참고 |
 | `rc` | **Cycle**의 종료 코드 |
-| `domains` | 공백을 모두 없앤 `CERTWARDEN_DOMAINS`; 값이 비었거나 env 파일이 값을 정하기 전에 실패하면 `unknown` |
+| `domains` | 공백을 모두 없앤 `CERTWARDEN_DOMAINS`; 값이 비었거나, env 파일이 상속한 값을 바꾸기 전에 실패하면 `unknown` |
 
 | 단계 | 하는 일 |
 | --- | --- |
