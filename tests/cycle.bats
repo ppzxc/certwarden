@@ -571,3 +571,32 @@ EOF
   [ -z "$(cw_test_issued_json 2)" ]
   [ -z "$(cw_test_admin_put_requests)" ]
 }
+@test "run-cycles: SIGTERM while an env file loads leaves one config event" {
+  domain_sets=$CW_CYCLE_TMP/domain-sets-load-term
+  mkdir -p "$domain_sets"
+  printf '%s\n' \
+    'CERTWARDEN_DOMAINS=load.nanoit.kr' \
+    'printf "loading\n" > "$CW_ACME_SENTINEL"' \
+    'sleep 0.4' > "$domain_sets/01-load.env"
+
+  sh "$CERTWARDEN_ROOT/bin/certwarden" run-cycles "$domain_sets" \
+    > "$CW_CYCLE_TMP/load-term.log" 2>&1 &
+  pid=$!
+  i=0
+  while [ ! -s "$CW_ACME_SENTINEL" ]; do
+    i=$((i + 1))
+    if [ "$i" -gt 100 ]; then
+      kill "$pid" 2> /dev/null || true
+      wait "$pid" 2> /dev/null || true
+      return 1
+    fi
+    sleep 0.05
+  done
+
+  kill -TERM "$pid"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 143 ]
+  [ "$(cw_test_events "$(cat "$CW_CYCLE_TMP/load-term.log")")" = \
+    'CERTWARDEN_EVENT result=failed action=unknown stage=config rc=143 domains=load.nanoit.kr' ]
+}

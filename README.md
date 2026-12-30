@@ -130,8 +130,8 @@ To manage multiple independent **Domain set**s in HA across all **Node**s,
 place one `*.env` file per **SSL resource** in a directory (each with a
 distinct `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`, and
 `CERTWARDEN_APISIX_ADMIN_URL`) and mount it to run `certwarden run-cycles
-<domain-sets-dir>`. Each `.env` executes in an isolated `sh -aeuc` child
-process (`run-cycle`), and `INT`/`TERM` is forwarded to the active child while
+<domain-sets-dir>`. Each `.env` executes in an isolated child shell
+with `set -aeu` (`run-cycle`), and `INT`/`TERM` is forwarded to the active child while
 callers should terminate the process group if blocking hooks must also abort.
 
 > [!CAUTION]
@@ -174,8 +174,7 @@ or when it exits 0 because another **Cycle** already holds the **Leader** lock.
 | `acme` | Issue or renew the **Certificate** |
 | `publish` | Store the issued copy and write the **SSL resource** |
 
-A **Cycle** leaves no event when SIGKILL ends it, or when a signal ends it while
-`run-cycles` is still loading the env file.
+A **Cycle** leaves no event when SIGKILL ends it.
 
 ### Configuration keys
 

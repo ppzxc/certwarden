@@ -125,8 +125,8 @@ certwarden`을 다시 실행해야 한다. `cycle` Compose 프로필은 일회�
 여러 독립 **Domain set**을 전 **Node**에서 HA로 관리하려면 각 **SSL resource**마다
 별도의 `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`,
 `CERTWARDEN_APISIX_ADMIN_URL`을 지정한 `*.env` 파일들을 한 디렉터리에 두고
-`certwarden run-cycles <domain-sets-dir>`로 실행한다. 각 `.env`는 `sh -aeuc`
-격리 자식 프로세스(`run-cycle`)로 실행되며, `INT`/`TERM` 수신 시 활성 자식에 신호를
+`certwarden run-cycles <domain-sets-dir>`로 실행한다. 각 `.env`는 `set -aeu`를
+켠 격리 자식 셸(`run-cycle`)로 실행되며, `INT`/`TERM` 수신 시 활성 자식에 신호를
 전달하고 대기한다(블로킹 훅까지 즉시 중단해야 할 때는 프로세스 그룹 단위로 종료).
 
 > [!CAUTION]
@@ -167,8 +167,7 @@ CERTWARDEN_EVENT result=failed action=renew stage=acme rc=2 domains=example.com,
 | `acme` | **Certificate**를 발급하거나 갱신한다 |
 | `publish` | 발급본을 저장하고 **SSL resource**에 기록한다 |
 
-**Cycle**이 SIGKILL로 끝나거나, `run-cycles`가 env 파일을 읽는 중에 신호를 받아
-끝나면 이벤트가 남지 않는다.
+**Cycle**이 SIGKILL로 끝나면 이벤트가 남지 않는다.
 
 ### 설정 키
 

@@ -54,14 +54,11 @@ _cw_run_cycles() {
       *) _cw_ds_file=./$_cw_ds_file ;;
     esac
     _cw_ds_cycle_rc=0
-    sh -aeuc '
-      # Only assignments in the env file may reach the environment of run-cycle.
-      set +a
+    sh -euc '
       _cw_ds_common=$CERTWARDEN_ROOT/lib/common.sh
       _cw_ds_inherited=${CERTWARDEN_DOMAINS:-}
       _cw_ds_load_trap() {
         _cw_ds_load_rc=$?
-        # bash also runs this trap, with status 0, when a signal kills the shell.
         [ "$_cw_ds_load_rc" -ne 0 ] || exit 0
         _cw_ds_domains=${CERTWARDEN_DOMAINS:-}
         [ "$_cw_ds_domains" != "$_cw_ds_inherited" ] || _cw_ds_domains=
@@ -70,6 +67,8 @@ _cw_run_cycles() {
         exit "$_cw_ds_load_rc"
       }
       trap _cw_ds_load_trap EXIT
+      trap "exit 130" INT
+      trap "exit 143" TERM
       set -a
       . "$1"
       exec "$2" run-cycle
