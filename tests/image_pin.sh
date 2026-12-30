@@ -74,6 +74,7 @@ grep -qx 'last HTTP response: status 429, content-type application/problem+json,
 [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE")" = 600 ]
 grep -q 'stub detail' "$CERTWARDEN_ACME_LOG_FILE"
 [ -z "$(grep -hE 'dummy-(cf-token|admin-key)' /tmp/output "$CERTWARDEN_ACME_LOG_FILE")" ]
+[ -f /var/lib/certwarden/acme/account.conf ]
 [ -z "$(grep -E '^LOG_(FILE|LEVEL)=' /var/lib/certwarden/acme/account.conf)" ]
 EOF
 ); then

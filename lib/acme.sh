@@ -17,35 +17,33 @@ _cw_acme_domains() {
 # acme.sh creates its log with the current umask, so the file must exist with mode 0600 first.
 _cw_acme_prepare_log() (
   umask 077
+  [ ! -L "$1" ] || exit 1
   if [ -e "$1" ]; then
     [ -f "$1" ] && chmod 600 "$1" || exit 1
     if [ "$(wc -c < "$1")" -gt 1048576 ]; then
-      mv -f "$1" "$1.1" || exit 1
+      mv -fT "$1" "$1.1" || exit 1
     fi
   fi
   : >> "$1"
 )
 
 _cw_acme_report_failure() {
-  # The subshell keeps a broken stderr pipe from killing the caller before cleanup.
-  (
-    _cw_err "acme.sh failed with exit code $1"
-    # The character filter keeps control characters and CERTWARDEN_EVENT out of the line.
-    _cw_acme_response=$(LC_ALL=C awk '
-      { gsub(/[^A-Za-z0-9 ,:;=.\/+-]/, "") }
-      /^HTTP\// { status = $2; type = retry = ""; next }
-      {
-        name = tolower($0)
-        sub(/:.*/, "", name)
-        value = $0
-        sub(/^[^:]*: */, "", value)
-      }
-      name == "content-type" { type = ", content-type " value }
-      name == "retry-after" { retry = ", retry-after " value }
-      END { if (status != "") print "status " status type retry }
-    ' "$_cw_acme_work_dir/http.header" 2> /dev/null)
-    _cw_err "last HTTP response: ${_cw_acme_response:-none}"
-  ) || true
+  _cw_err "acme.sh failed with exit code $1"
+  # The character filter keeps control characters and CERTWARDEN_EVENT out of the line.
+  _cw_acme_response=$(LC_ALL=C awk '
+    { gsub(/[^A-Za-z0-9 ,:;=.\/+-]/, "") }
+    /^HTTP\// { status = $2; type = retry = ""; next }
+    {
+      name = tolower($0)
+      sub(/:.*/, "", name)
+      value = $0
+      sub(/^[^:]*: */, "", value)
+    }
+    name == "content-type" { type = ", content-type " value }
+    name == "retry-after" { retry = ", retry-after " value }
+    END { if (status != "") print "status " status type retry }
+  ' "$_cw_acme_work_dir/http.header" 2> /dev/null) || _cw_acme_response=
+  _cw_err "last HTTP response: ${_cw_acme_response:-none}"
 }
 
 _cw_acme_issue() {
@@ -141,15 +139,16 @@ EOF
   export ACCOUNT_EMAIL
   _cw_acme_rc=0
   # acme.sh saves --log and --log-level in account.conf, but not these variables.
+  # An inherited DEBUG=2 or OUTPUT_INSECURE=1 would print credentials.
   HTTP_HEADER=$_cw_acme_work_dir/http.header LOG_FILE=$_cw_acme_log_file LOG_LEVEL=2 \
-    acme.sh "$@" || _cw_acme_rc=$?
+    DEBUG='' OUTPUT_INSECURE='' acme.sh "$@" || _cw_acme_rc=$?
   if [ "$_cw_acme_rc" -ne 0 ]; then
     _cw_acme_report_failure "$_cw_acme_rc"
     _cw_acme_cleanup
     return 2
   fi
   if [ ! -s "$_cw_acme_key_file" ] || [ ! -s "$_cw_acme_fullchain_file" ]; then
-    (_cw_err "acme.sh exited 0 without writing the key and fullchain") || true
+    _cw_err "acme.sh exited 0 without writing the key and fullchain"
     _cw_acme_cleanup
     return 2
   fi

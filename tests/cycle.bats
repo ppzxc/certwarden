@@ -345,13 +345,31 @@ CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com'
   done
 
   mkfifo "$CW_CYCLE_TMP/fifo"
-  for CERTWARDEN_ACME_LOG_FILE in "$CW_CYCLE_TMP" "$CW_CYCLE_TMP/fifo" "$CW_CYCLE_TMP/missing/acme.log"; do
+  touch "$CW_CYCLE_TMP/target"
+  chmod 644 "$CW_CYCLE_TMP/target"
+  ln -s "$CW_CYCLE_TMP/target" "$CW_CYCLE_TMP/link"
+  ln -s "$CW_CYCLE_TMP/absent" "$CW_CYCLE_TMP/dangling"
+  truncate -s 1048577 "$CW_CYCLE_TMP/big"
+  mkdir "$CW_CYCLE_TMP/big.1"
+  for CERTWARDEN_ACME_LOG_FILE in "$CW_CYCLE_TMP" "$CW_CYCLE_TMP"/{fifo,missing/acme.log,link,dangling,big}; do
     run bin/certwarden run-cycle
     [ "$status" -eq 2 ]
     [[ $output == *'cannot prepare CERTWARDEN_ACME_LOG_FILE'* ]]
   done
+  [ "$(stat -c %a "$CW_CYCLE_TMP/target")" = 644 ]
+  [ ! -e "$CW_CYCLE_TMP/absent" ]
+  [ -z "$(ls -A "$CW_CYCLE_TMP/big.1")" ]
   [ ! -e "$CW_ACME_SENTINEL" ]
   cw_test_lock_is_clear
+}
+
+@test "run-cycle: acme.sh does not inherit DEBUG or OUTPUT_INSECURE" {
+  cw_test_fake_acme_failure
+  printf '%s\n' '#!/bin/sh' 'echo "debug=[$DEBUG] insecure=[$OUTPUT_INSECURE]"' 'exit 1' > "$CW_CYCLE_TMP/bin/acme.sh"
+
+  DEBUG=2 OUTPUT_INSECURE=1 run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$output" = 'debug=[] insecure=[]' ]
 }
 
 @test "run-cycle: acme.sh success without a Certificate is named" {
@@ -499,6 +517,11 @@ EOF
   [ "$status" -eq 2 ]
   [ -e "$CW_ACME_SENTINEL" ]
   [ -z "$(ls -A "$CW_CYCLE_TMP/tmp")" ]
+  cw_test_lock_is_clear
+
+  status=0
+  CERTWARDEN_ACME_LOG_FILE=acme.log bin/certwarden run-cycle 2> >(:) || status=$?
+  [ "$status" -eq 2 ]
   cw_test_lock_is_clear
 }
 
