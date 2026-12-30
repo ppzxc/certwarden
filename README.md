@@ -81,13 +81,18 @@ services and execute one **Cycle**. Schedule the one-shot **Cycle** from host
 cron or a systemd timer so renewals keep running, for example:
 
 ```sh
-*/5 * * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
+17 3 * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
   -f docker/apisix/docker-compose.yml -f docker/apisix/docker-compose.release.yml \
   run --rm certwarden
 ```
 
 `up -d` does not start the `cycle` profile; the scheduled command must include
 both Compose files and `CERTWARDEN_VERSION`.
+
+Schedule one **Cycle** a day, at a different time on each **Node**. Each failed
+**Cycle** that needs issuance can place a new order, and every **Node** adds its
+own attempts. Let's Encrypt issues at most
+[5 **Certificate**s per 7 days for the same set of names](https://letsencrypt.org/docs/rate-limits/).
 
 To build from a local checkout, initialize the pinned submodule so the image
 build has `third_party/acme.sh`, then build/start and run one **Cycle** from
@@ -103,7 +108,7 @@ docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm cert
 The scheduled source-build command is for example:
 
 ```sh
-*/5 * * * * cd /opt/certwarden && docker compose --env-file .env \
+17 3 * * * cd /opt/certwarden && docker compose --env-file .env \
   -f docker/apisix/docker-compose.yml run --rm certwarden
 ```
 
@@ -177,6 +182,47 @@ or when it exits 0 because another **Cycle** already holds the **Leader** lock.
 
 A **Cycle** leaves no event when SIGKILL ends it.
 
+### Issuance failure diagnostics
+
+When acme.sh fails, Certwarden writes two lines to stderr before the failure
+event:
+
+```text
+acme.sh failed with exit code 1
+last HTTP response: status 429, content-type application/problem+json, retry-after 3600
+```
+
+The second line describes the response to the last HTTP request that acme.sh
+sent. It omits a field that the response does not have, and it says `none` when
+that request got no response. After a DNS or validation failure, acme.sh sends
+more requests to clean up. The last response can then come from the DNS API or
+have status 200, so read acme.sh's own messages or the log file for those
+failures.
+
+To keep response bodies, set `CERTWARDEN_ACME_LOG_FILE` to an absolute path. Use
+`/var/lib/certwarden/acme/acme.log`, which is on the persistent `acme-state`
+volume. This command prints the log. Add the release override and
+`CERTWARDEN_VERSION` if the **Node** uses the published image.
+
+```sh
+docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm --no-deps \
+  --entrypoint cat certwarden /var/lib/certwarden/acme/acme.log
+```
+
+- acme.sh appends its requests and responses to the file at every issuance,
+  including a successful one.
+- Certwarden sets the mode of the file to `0600`.
+- If the file is larger than 1 MiB before acme.sh runs, Certwarden renames it to
+  `<path>.1` and replaces the previous `<path>.1`.
+- If Certwarden cannot prepare the file, a **Cycle** that needs issuance fails
+  before it contacts the ACME server.
+
+> [!CAUTION]
+> The log can contain sensitive values such as account URLs, nonces, and the
+> account email. acme.sh does not log the header that carries `CF_Token`, but it
+> logs URLs and request bodies, where some other DNS hooks put their
+> credentials. Check the log before you share it.
+
 ### Configuration keys
 
 Configuration stays environment-variable based: Docker Compose is invoked with
@@ -202,6 +248,7 @@ Certwarden keys:
 | `CERTWARDEN_ACME_DNS_HOOK` | acme.sh DNS hook; defaults to `dns_cf` |
 | `CERTWARDEN_ACME_DNS_SLEEP` | Optional acme.sh DNS propagation wait in seconds |
 | `CERTWARDEN_ACME_CA_BUNDLE` | Optional private ACME CA bundle path |
+| `CERTWARDEN_ACME_LOG_FILE` | Optional absolute path of an acme.sh log with response bodies; empty turns it off |
 | `CERTWARDEN_RENEW_THRESHOLD_DAYS` | **Renewal threshold** in days; defaults to `30` |
 | `CERTWARDEN_ETCD_ENDPOINTS` | Comma-separated etcd endpoint URLs |
 | `CERTWARDEN_ETCD_LOCK_KEY` | etcd **Leader** lock key; defaults to `/locks/certwarden` |

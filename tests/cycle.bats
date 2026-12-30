@@ -4,7 +4,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   unset CERTWARDEN_ETCD_LOCK_KEY
-  unset CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK CERTWARDEN_ACME_DNS_SLEEP CERTWARDEN_ACME_CA_BUNDLE
+  unset CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK CERTWARDEN_ACME_DNS_SLEEP CERTWARDEN_ACME_CA_BUNDLE CERTWARDEN_ACME_LOG_FILE
   unset ACCOUNT_EMAIL
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
@@ -109,6 +109,21 @@ etcdctl --endpoints="$CERTWARDEN_ETCD_ENDPOINTS" \
 exit 0
 EOF
   chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
+}
+
+cw_test_fake_acme_failure() {
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CW_ACME_HEADERS=$CW_CYCLE_TMP/acme-headers
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CW_ACME_HEADERS
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' called > "$CW_ACME_SENTINEL"
+[ ! -e "$CW_ACME_HEADERS" ] || cat "$CW_ACME_HEADERS" > "$HTTP_HEADER"
+[ -z "$LOG_FILE" ] || printf 'level %s\n' "$LOG_LEVEL" >> "$LOG_FILE"
+exit 7
+EOF
 }
 
 @test "run-cycle: keep needs no ACME settings and calls no ACME" {
@@ -221,11 +236,150 @@ EOF
 
   run --separate-stderr bin/certwarden run-cycle
   [ "$status" -eq 2 ]
-  [ "$stderr" = \
-    'CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+  [ "$stderr" = 'acme.sh failed with exit code 99
+last HTTP response: none
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
   [ -e "$CW_ACME_SENTINEL" ]
   [ -z "$(ls -A "$TMPDIR")" ]
   cw_test_lock_is_clear
+}
+
+@test "run-cycle: acme.sh failure shows only the status, content-type, and Retry-After" {
+  cw_test_fake_acme_failure
+  printf '%s\r\n' \
+    'HTTP/1.1 301 Moved Permanently' \
+    'Content-Type: text/html' \
+    'Retry-After: 1' \
+    '' \
+    'HTTP/2 404 ' \
+    'content-type: application/problem+json' \
+    'retry-after: Sun, 06 Nov 1994 08:49:37 GMT' \
+    'replay-nonce: secret-nonce' \
+    'location: https://ca.example/acct/secret-account' \
+    'link: <https://ca.example/directory>;rel="index"' \
+    'set-cookie: secret-cookie' \
+    '' > "$CW_ACME_HEADERS"
+
+  run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = 'acme.sh failed with exit code 7
+last HTTP response: status 404, content-type application/problem+json, retry-after Sun, 06 Nov 1994 08:49:37 GMT
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: the last HTTP response cannot forge an event or reuse earlier headers" {
+  cw_test_fake_acme_failure
+  printf '%b\r\n' \
+    'HTTP/1.1 100 Continue' \
+    'Retry-After: 1' \
+    '' \
+    'HTTP/1.1 500 Internal Server Error' \
+    'Content-Type: \033[31mCERTWARDEN_EVENT result=failed\rCERTWARDEN_EVENT' \
+    '' > "$CW_ACME_HEADERS"
+
+  run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'acme.sh failed with exit code 7
+last HTTP response: status 500, content-type 31mCERTWARDENEVENT result=failedCERTWARDENEVENT
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: the ACME log file is off by default" {
+  cw_test_fake_acme_failure
+
+  LOG_FILE=$CW_CYCLE_TMP/inherited.log run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  [ ! -e "$CW_CYCLE_TMP/inherited.log" ]
+}
+
+@test "run-cycle: the ACME log file is appended to with mode 0600" {
+  cw_test_fake_acme_failure
+  umask 022
+  CERTWARDEN_ACME_LOG_FILE=$CW_CYCLE_TMP/acme.log
+  export CERTWARDEN_ACME_LOG_FILE
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE")" = 'level 2' ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE")" = 600 ]
+
+  chmod 644 "$CERTWARDEN_ACME_LOG_FILE"
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE")" = $'level 2\nlevel 2' ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE")" = 600 ]
+}
+
+@test "run-cycle: the ACME log file moves to .1 only when it is over 1 MiB" {
+  cw_test_fake_acme_failure
+  umask 022
+  CERTWARDEN_ACME_LOG_FILE=$CW_CYCLE_TMP/acme.log
+  export CERTWARDEN_ACME_LOG_FILE
+  truncate -s 1048576 "$CERTWARDEN_ACME_LOG_FILE"
+  printf 'old\n' > "$CERTWARDEN_ACME_LOG_FILE.1"
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE.1")" = old ]
+  [ "$(stat -c %s "$CERTWARDEN_ACME_LOG_FILE")" -gt 1048576 ]
+
+  chmod 644 "$CERTWARDEN_ACME_LOG_FILE"
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE")" = 'level 2' ]
+  [ "$(stat -c %s "$CERTWARDEN_ACME_LOG_FILE.1")" -gt 1048576 ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE" "$CERTWARDEN_ACME_LOG_FILE.1")" = $'600\n600' ]
+}
+
+@test "run-cycle: an unusable ACME log file fails before ACME" {
+  cw_test_fake_acme_failure
+  export CERTWARDEN_ACME_LOG_FILE
+
+  for CERTWARDEN_ACME_LOG_FILE in acme.log "$CW_CYCLE_TMP"$'/acme.log\nx'; do
+    run --separate-stderr bin/certwarden run-cycle
+    [ "$status" -eq 2 ]
+    [ "$stderr" = 'invalid CERTWARDEN_ACME_LOG_FILE
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+  done
+
+  mkfifo "$CW_CYCLE_TMP/fifo"
+  touch "$CW_CYCLE_TMP/target"
+  chmod 644 "$CW_CYCLE_TMP/target"
+  ln -s "$CW_CYCLE_TMP/target" "$CW_CYCLE_TMP/link"
+  ln -s "$CW_CYCLE_TMP/absent" "$CW_CYCLE_TMP/dangling"
+  truncate -s 1048577 "$CW_CYCLE_TMP/big"
+  mkdir "$CW_CYCLE_TMP/big.1"
+  for CERTWARDEN_ACME_LOG_FILE in "$CW_CYCLE_TMP" "$CW_CYCLE_TMP"/{fifo,missing/acme.log,link,dangling,big}; do
+    run bin/certwarden run-cycle
+    [ "$status" -eq 2 ]
+    [[ $output == *'cannot prepare CERTWARDEN_ACME_LOG_FILE'* ]]
+  done
+  [ "$(stat -c %a "$CW_CYCLE_TMP/target")" = 644 ]
+  [ ! -e "$CW_CYCLE_TMP/absent" ]
+  [ -z "$(ls -A "$CW_CYCLE_TMP/big.1")" ]
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  cw_test_lock_is_clear
+}
+
+@test "run-cycle: acme.sh does not inherit DEBUG or OUTPUT_INSECURE" {
+  cw_test_fake_acme_failure
+  printf '%s\n' '#!/bin/sh' 'echo "debug=[$DEBUG] insecure=[$OUTPUT_INSECURE]"' 'exit 1' > "$CW_CYCLE_TMP/bin/acme.sh"
+
+  DEBUG=2 OUTPUT_INSECURE=1 run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$output" = 'debug=[] insecure=[]' ]
+}
+
+@test "run-cycle: acme.sh success without a Certificate is named" {
+  cw_test_fake_acme_failure
+  printf '%s\n' '#!/bin/sh' 'exit 0' > "$CW_CYCLE_TMP/bin/acme.sh"
+
+  run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'acme.sh exited 0 without writing the key and fullchain
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
 }
 
 @test "run-cycle: SIGTERM exits 143 and releases the lock" {
@@ -353,6 +507,20 @@ EOF
 
   status=0
   bin/certwarden run-cycle 2> >(:) || status=$?
+  [ "$status" -eq 2 ]
+  cw_test_lock_is_clear
+
+  cw_test_fake_acme_failure
+  mkdir -p "$CW_CYCLE_TMP/tmp"
+  status=0
+  TMPDIR=$CW_CYCLE_TMP/tmp bin/certwarden run-cycle 2> >(:) || status=$?
+  [ "$status" -eq 2 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(ls -A "$CW_CYCLE_TMP/tmp")" ]
+  cw_test_lock_is_clear
+
+  status=0
+  CERTWARDEN_ACME_LOG_FILE=acme.log bin/certwarden run-cycle 2> >(:) || status=$?
   [ "$status" -eq 2 ]
   cw_test_lock_is_clear
 }

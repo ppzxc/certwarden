@@ -78,13 +78,19 @@ printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-std
 일회성 **Cycle**을 예약한다. 예:
 
 ```sh
-*/5 * * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
+17 3 * * * cd /opt/certwarden && CERTWARDEN_VERSION=1.2.3 docker compose --env-file .env \
   -f docker/apisix/docker-compose.yml -f docker/apisix/docker-compose.release.yml \
   run --rm certwarden
 ```
 
 `up -d`는 `cycle` 프로필을 시작하지 않으므로, 예약 명령은 두 Compose 파일과
 `CERTWARDEN_VERSION`을 모두 포함해야 한다.
+
+**Cycle**은 하루에 한 번, **Node**마다 다른 시각에 예약한다. 발급이 필요한
+**Cycle**은 실패할 때마다 새 주문을 넣을 수 있고, **Node**마다 시도가 더해진다.
+Let's Encrypt는
+[같은 이름 집합의 **Certificate**를 7일에 5장](https://letsencrypt.org/docs/rate-limits/)까지만
+발급한다.
 
 로컬 체크아웃에서 빌드하려면 이미지 빌드에 `third_party/acme.sh`가 있도록 고정된
 서브모듈을 초기화한 뒤, 호스트 cron이나 systemd 타이머에서 한 번의 **Cycle**을
@@ -100,7 +106,7 @@ docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm cert
 소스 빌드용 예약 명령은 예를 들어 다음과 같다.
 
 ```sh
-*/5 * * * * cd /opt/certwarden && docker compose --env-file .env \
+17 3 * * * cd /opt/certwarden && docker compose --env-file .env \
   -f docker/apisix/docker-compose.yml run --rm certwarden
 ```
 
@@ -169,6 +175,44 @@ CERTWARDEN_EVENT result=failed action=renew stage=acme rc=2 domains=example.com,
 
 **Cycle**이 SIGKILL로 끝나면 이벤트가 남지 않는다.
 
+### 발급 실패 진단
+
+acme.sh가 실패하면 Certwarden은 실패 이벤트보다 먼저 stderr에 두 줄을 쓴다.
+
+```text
+acme.sh failed with exit code 1
+last HTTP response: status 429, content-type application/problem+json, retry-after 3600
+```
+
+둘째 줄은 acme.sh가 마지막으로 보낸 HTTP 요청의 응답이다. 응답에 없는 항목은 빼고,
+그 요청이 응답을 받지 못했으면 `none`이라고 쓴다. DNS나 검증 단계에서 실패하면
+acme.sh가 정리하려고 요청을 더 보낸다. 이때는 마지막 응답이 DNS API의 응답이거나
+status 200일 수 있으므로, acme.sh의 메시지나 로그 파일로 원인을 확인한다.
+
+응답 본문을 남기려면 `CERTWARDEN_ACME_LOG_FILE`에 절대 경로를 지정한다. 영속 볼륨
+`acme-state`에 있는 `/var/lib/certwarden/acme/acme.log`를 쓴다. 다음 명령으로 로그를
+출력한다. 게시 이미지를 쓰는 **Node**에서는 릴리스 오버라이드와
+`CERTWARDEN_VERSION`을 추가한다.
+
+```sh
+docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm --no-deps \
+  --entrypoint cat certwarden /var/lib/certwarden/acme/acme.log
+```
+
+- acme.sh는 발급할 때마다 요청과 응답을 이 파일에 덧붙인다. 발급에 성공해도
+  덧붙인다.
+- Certwarden은 파일 권한을 `0600`으로 설정한다.
+- acme.sh를 실행하기 전에 파일이 1 MiB보다 크면 Certwarden이 `<경로>.1`로 이름을
+  바꾼다. 이전 `<경로>.1`은 덮어쓴다.
+- Certwarden이 파일을 준비하지 못하면, 발급이 필요한 **Cycle**은 ACME 서버에
+  접속하기 전에 실패한다.
+
+> [!CAUTION]
+> 로그에는 계정 URL, nonce, 계정 이메일 같은 민감한 값이 들어갈 수 있다. acme.sh는
+> `CF_Token`이 담긴 헤더를 로그에 쓰지 않는다. 그러나 URL과 요청 본문은 로그에
+> 쓰며, 일부 다른 DNS 훅은 여기에 자격 증명을 넣는다. 로그를 공유하기 전에 내용을
+> 확인한다.
+
 ### 설정 키
 
 설정은 환경변수 기반을 유지한다. Docker Compose는 저장소 루트에서
@@ -193,6 +237,7 @@ Certwarden 키:
 | `CERTWARDEN_ACME_DNS_HOOK` | acme.sh DNS 훅; 기본값 `dns_cf` |
 | `CERTWARDEN_ACME_DNS_SLEEP` | 선택적 acme.sh DNS 전파 대기 시간(초) |
 | `CERTWARDEN_ACME_CA_BUNDLE` | 선택적 사설 ACME CA 번들 경로 |
+| `CERTWARDEN_ACME_LOG_FILE` | 응답 본문을 담는 선택적 acme.sh 로그의 절대 경로; 비우면 끔 |
 | `CERTWARDEN_RENEW_THRESHOLD_DAYS` | 일 단위 **Renewal threshold**; 기본값 `30` |
 | `CERTWARDEN_ETCD_ENDPOINTS` | 쉼표로 구분한 etcd 엔드포인트 URL |
 | `CERTWARDEN_ETCD_LOCK_KEY` | etcd **Leader** 잠금 키; 기본값 `/locks/certwarden` |
