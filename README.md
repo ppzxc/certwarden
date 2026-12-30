@@ -201,7 +201,13 @@ failures.
 
 To keep response bodies, set `CERTWARDEN_ACME_LOG_FILE` to an absolute path. Use
 `/var/lib/certwarden/acme/acme.log`, which is on the persistent `acme-state`
-volume.
+volume. This command prints the log. Add the release override and
+`CERTWARDEN_VERSION` if the **Node** uses the published image.
+
+```sh
+docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm --no-deps \
+  --entrypoint cat certwarden /var/lib/certwarden/acme/acme.log
+```
 
 - acme.sh appends its requests and responses to the file at every issuance,
   including a successful one.

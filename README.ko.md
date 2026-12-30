@@ -190,7 +190,14 @@ acme.sh가 정리하려고 요청을 더 보낸다. 이때는 마지막 응답�
 status 200일 수 있으므로, acme.sh의 메시지나 로그 파일로 원인을 확인한다.
 
 응답 본문을 남기려면 `CERTWARDEN_ACME_LOG_FILE`에 절대 경로를 지정한다. 영속 볼륨
-`acme-state`에 있는 `/var/lib/certwarden/acme/acme.log`를 쓴다.
+`acme-state`에 있는 `/var/lib/certwarden/acme/acme.log`를 쓴다. 다음 명령으로 로그를
+출력한다. 게시 이미지를 쓰는 **Node**에서는 릴리스 오버라이드와
+`CERTWARDEN_VERSION`을 추가한다.
+
+```sh
+docker compose --env-file .env -f docker/apisix/docker-compose.yml run --rm --no-deps \
+  --entrypoint cat certwarden /var/lib/certwarden/acme/acme.log
+```
 
 - acme.sh는 발급할 때마다 요청과 응답을 이 파일에 덧붙인다. 발급에 성공해도
   덧붙인다.
