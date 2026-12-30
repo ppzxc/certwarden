@@ -24,11 +24,11 @@ _cw_ds_child_pid=
 
 # shellcheck disable=SC2329
 _cw_run_cycles_abort() {
-  _cw_ds_sig=$1
-  _cw_ds_abort_rc=$2
+  _cw_ds_abort_rc=$1
   trap - INT TERM
   if [ -n "$_cw_ds_child_pid" ]; then
-    kill "-$_cw_ds_sig" "$_cw_ds_child_pid" 2> /dev/null || true
+    # A background child of a non-interactive shell ignores SIGINT.
+    kill -TERM "$_cw_ds_child_pid" 2> /dev/null || true
     wait "$_cw_ds_child_pid" 2> /dev/null || true
     _cw_ds_child_pid=
   fi
@@ -44,8 +44,8 @@ _cw_run_cycles() {
   _cw_ds_found=0
   _cw_ds_rc=0
   _cw_ds_child_pid=
-  trap '_cw_run_cycles_abort INT 130' INT
-  trap '_cw_run_cycles_abort TERM 143' TERM
+  trap '_cw_run_cycles_abort 130' INT
+  trap '_cw_run_cycles_abort 143' TERM
   for _cw_ds_file in "$_cw_ds_dir"/*.env; do
     [ -f "$_cw_ds_file" ] || continue
     _cw_ds_found=1
@@ -67,7 +67,6 @@ _cw_run_cycles() {
         exit "$_cw_ds_load_rc"
       }
       trap _cw_ds_load_trap EXIT
-      trap "exit 130" INT
       trap "exit 143" TERM
       set -a
       . "$1"

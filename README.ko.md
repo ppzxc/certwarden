@@ -126,7 +126,7 @@ certwarden`을 다시 실행해야 한다. `cycle` Compose 프로필은 일회�
 별도의 `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`,
 `CERTWARDEN_APISIX_ADMIN_URL`을 지정한 `*.env` 파일들을 한 디렉터리에 두고
 `certwarden run-cycles <domain-sets-dir>`로 실행한다. 각 `.env`는 `set -aeu`를
-켠 격리 자식 셸(`run-cycle`)로 실행되며, `INT`/`TERM` 수신 시 활성 자식에 신호를
+켠 격리 자식 셸(`run-cycle`)로 실행되며, `INT`/`TERM` 수신 시 활성 자식에 `TERM`을
 전달하고 대기한다(블로킹 훅까지 즉시 중단해야 할 때는 프로세스 그룹 단위로 종료).
 
 > [!CAUTION]

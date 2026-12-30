@@ -131,8 +131,9 @@ place one `*.env` file per **SSL resource** in a directory (each with a
 distinct `CERTWARDEN_DOMAINS`, `CERTWARDEN_ETCD_LOCK_KEY`, and
 `CERTWARDEN_APISIX_ADMIN_URL`) and mount it to run `certwarden run-cycles
 <domain-sets-dir>`. Each `.env` executes in an isolated child shell
-with `set -aeu` (`run-cycle`), and `INT`/`TERM` is forwarded to the active child while
-callers should terminate the process group if blocking hooks must also abort.
+with `set -aeu` (`run-cycle`), and `INT`/`TERM` is forwarded to the active child
+as `TERM` while callers should terminate the process group if blocking hooks
+must also abort.
 
 > [!CAUTION]
 > Because reconciliation checks only `notAfter` on the serving
