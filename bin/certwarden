@@ -121,6 +121,9 @@ _cw_cycle_cleanup() {
 _cw_cycle_exit_trap() {
   _cw_cycle_status=$?
   trap - EXIT INT TERM
+  if [ "$_cw_cycle_status" -ne 0 ]; then
+    _cw_cycle_failed_event "$action" "$stage" "$_cw_cycle_status" "${CERTWARDEN_DOMAINS:-}"
+  fi
   _cw_cycle_cleanup
   exit "$_cw_cycle_status"
 }
@@ -129,10 +132,13 @@ _cw_cycle_exit_trap() {
 _cw_cycle_signal_trap() {
   _cw_cycle_status=$1
   trap - EXIT INT TERM
+  _cw_cycle_failed_event "$action" "$stage" "$_cw_cycle_status" "${CERTWARDEN_DOMAINS:-}"
   _cw_cycle_cleanup
   exit "$_cw_cycle_status"
 }
 
+stage=lock
+action=
 trap _cw_cycle_exit_trap EXIT
 trap '_cw_cycle_signal_trap 130' INT
 trap '_cw_cycle_signal_trap 143' TERM
@@ -155,9 +161,11 @@ if [ "$status" -ne 0 ]; then
   exit 2
 fi
 
+stage=reconcile
 status=0
 action=$(cw_deploy_reconcile) || status=$?
 if [ "$status" -ne 0 ]; then
+  action=
   exit 2
 fi
 
@@ -165,12 +173,14 @@ case $action in
   keep | deployed)
     ;;
   issue | renew)
+    stage=acme
     status=0
     _cw_acme_issue || status=$?
     if [ "$status" -ne 0 ]; then
       exit 2
     fi
 
+    stage=lock
     _cw_cycle_fencing_key=${CERTWARDEN_ETCD_LOCK_KEY:-/locks/certwarden}
     _cw_cycle_fencing_token=
     status=0
@@ -181,6 +191,7 @@ case $action in
       exit 2
     fi
 
+    stage=publish
     status=0
     cw_deploy_publish \
       "$_cw_acme_key_file" \
@@ -193,10 +204,12 @@ case $action in
     fi
     ;;
   *)
+    action=
     exit 2
     ;;
 esac
 
+stage=lock
 status=0
 # shellcheck disable=SC2119
 _cw_lock_release || status=$?
