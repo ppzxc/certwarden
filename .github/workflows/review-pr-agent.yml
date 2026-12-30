@@ -14,6 +14,7 @@ jobs:
   pr-agent:
     # 저장소가 공개라서 댓글 명령은 OWNER·MEMBER·COLLABORATOR만 실행한다.
     # fork PR은 secret을 받지 못하므로 자동 리뷰를 건너뛴다.
+    # 댓글 명령은 secret을 받으므로 아래 단계에서 head 저장소를 확인해 fork PR을 건너뛴다.
     if: >-
       (github.event_name == 'pull_request' &&
       github.event.sender.type != 'Bot' &&
@@ -29,8 +30,18 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      # issue_comment 이벤트에는 head 저장소 정보가 없어 API로 읽는다. 읽지 못하면 실행하지 않는다.
+      - name: Check the pull request head
+        id: head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.repo.full_name)
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
       # 0.51.0-github_action. action.yaml은 rolling 이미지를 받으므로 이미지 digest를 직접 고정한다.
       - uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        if: steps.head.outputs.repo == github.repository
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Deploy는 OpenAI 호환 API이다. openai/ 접두사는 LiteLLM의 라우팅용이라 API에는 전달되지 않는다.
