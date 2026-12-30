@@ -4,7 +4,7 @@ bats_require_minimum_version 1.5.0
 
 setup() {
   unset CERTWARDEN_ETCD_LOCK_KEY
-  unset CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK CERTWARDEN_ACME_DNS_SLEEP CERTWARDEN_ACME_CA_BUNDLE
+  unset CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CERTWARDEN_ACME_DNS_HOOK CERTWARDEN_ACME_DNS_SLEEP CERTWARDEN_ACME_CA_BUNDLE CERTWARDEN_ACME_LOG_FILE
   unset ACCOUNT_EMAIL
   CERTWARDEN_ROOT=$(CDPATH='' cd -- "$BATS_TEST_DIRNAME/.." && pwd)
   export CERTWARDEN_ROOT
@@ -121,6 +121,7 @@ cw_test_fake_acme_failure() {
 #!/bin/sh
 printf '%s\n' called > "$CW_ACME_SENTINEL"
 [ ! -e "$CW_ACME_HEADERS" ] || cat "$CW_ACME_HEADERS" > "$HTTP_HEADER"
+[ -z "$LOG_FILE" ] || printf 'level %s\n' "$LOG_LEVEL" >> "$LOG_FILE"
 exit 7
 EOF
 }
@@ -282,6 +283,75 @@ CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com'
   [ "$stderr" = 'acme.sh failed with exit code 7
 last HTTP response: status 500, content-type 31mCERTWARDENEVENT result=failedCERTWARDENEVENT
 CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: the ACME log file is off by default" {
+  cw_test_fake_acme_failure
+
+  LOG_FILE=$CW_CYCLE_TMP/inherited.log run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  [ ! -e "$CW_CYCLE_TMP/inherited.log" ]
+}
+
+@test "run-cycle: the ACME log file is appended to with mode 0600" {
+  cw_test_fake_acme_failure
+  umask 022
+  CERTWARDEN_ACME_LOG_FILE=$CW_CYCLE_TMP/acme.log
+  export CERTWARDEN_ACME_LOG_FILE
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE")" = 'level 2' ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE")" = 600 ]
+
+  chmod 644 "$CERTWARDEN_ACME_LOG_FILE"
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE")" = $'level 2\nlevel 2' ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE")" = 600 ]
+}
+
+@test "run-cycle: the ACME log file moves to .1 only when it is over 1 MiB" {
+  cw_test_fake_acme_failure
+  umask 022
+  CERTWARDEN_ACME_LOG_FILE=$CW_CYCLE_TMP/acme.log
+  export CERTWARDEN_ACME_LOG_FILE
+  truncate -s 1048576 "$CERTWARDEN_ACME_LOG_FILE"
+  printf 'old\n' > "$CERTWARDEN_ACME_LOG_FILE.1"
+
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE.1")" = old ]
+  [ "$(stat -c %s "$CERTWARDEN_ACME_LOG_FILE")" -gt 1048576 ]
+
+  chmod 644 "$CERTWARDEN_ACME_LOG_FILE"
+  run bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$(cat "$CERTWARDEN_ACME_LOG_FILE")" = 'level 2' ]
+  [ "$(stat -c %s "$CERTWARDEN_ACME_LOG_FILE.1")" -gt 1048576 ]
+  [ "$(stat -c %a "$CERTWARDEN_ACME_LOG_FILE" "$CERTWARDEN_ACME_LOG_FILE.1")" = $'600\n600' ]
+}
+
+@test "run-cycle: an unusable ACME log file fails before ACME" {
+  cw_test_fake_acme_failure
+  export CERTWARDEN_ACME_LOG_FILE
+
+  for CERTWARDEN_ACME_LOG_FILE in acme.log "$CW_CYCLE_TMP"$'/acme.log\nx'; do
+    run --separate-stderr bin/certwarden run-cycle
+    [ "$status" -eq 2 ]
+    [ "$stderr" = 'invalid CERTWARDEN_ACME_LOG_FILE
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+  done
+
+  mkfifo "$CW_CYCLE_TMP/fifo"
+  for CERTWARDEN_ACME_LOG_FILE in "$CW_CYCLE_TMP" "$CW_CYCLE_TMP/fifo" "$CW_CYCLE_TMP/missing/acme.log"; do
+    run bin/certwarden run-cycle
+    [ "$status" -eq 2 ]
+    [[ $output == *'cannot prepare CERTWARDEN_ACME_LOG_FILE'* ]]
+  done
+  [ ! -e "$CW_ACME_SENTINEL" ]
+  cw_test_lock_is_clear
 }
 
 @test "run-cycle: acme.sh success without a Certificate is named" {

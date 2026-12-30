@@ -40,6 +40,7 @@ cat > "$tmp/expected-env.json" << 'EOF'
   "CERTWARDEN_ACME_DNS_HOOK": "dns_cf",
   "CERTWARDEN_ACME_DNS_SLEEP": "",
   "CERTWARDEN_ACME_CA_BUNDLE": "",
+  "CERTWARDEN_ACME_LOG_FILE": "",
   "CERTWARDEN_RENEW_THRESHOLD_DAYS": "30",
   "CERTWARDEN_ETCD_ENDPOINTS": "http://127.0.0.1:2379",
   "CERTWARDEN_ETCD_LOCK_KEY": "/locks/certwarden",
