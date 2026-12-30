@@ -14,6 +14,28 @@ _cw_acme_domains() {
   printf '%s' "$_cw_acme_domains_json" | jq -r '.[]'
 }
 
+_cw_acme_report_failure() {
+  # The subshell keeps a broken stderr pipe from killing the caller before cleanup.
+  (
+    _cw_err "acme.sh failed with exit code $1"
+    # The character filter keeps control characters and CERTWARDEN_EVENT out of the line.
+    _cw_acme_response=$(LC_ALL=C awk '
+      { gsub(/[^A-Za-z0-9 ,:;=.\/+-]/, "") }
+      /^HTTP\// { status = $2; type = retry = ""; next }
+      {
+        name = tolower($0)
+        sub(/:.*/, "", name)
+        value = $0
+        sub(/^[^:]*: */, "", value)
+      }
+      name == "content-type" { type = ", content-type " value }
+      name == "retry-after" { retry = ", retry-after " value }
+      END { if (status != "") print "status " status type retry }
+    ' "$_cw_acme_work_dir/http.header" 2> /dev/null)
+    _cw_err "last HTTP response: ${_cw_acme_response:-none}"
+  ) || true
+}
+
 _cw_acme_issue() {
   _cw_acme_cleanup
 
@@ -91,11 +113,15 @@ EOF
 
   ACCOUNT_EMAIL=$CERTWARDEN_ACME_ACCOUNT_EMAIL
   export ACCOUNT_EMAIL
-  if ! acme.sh "$@"; then
+  _cw_acme_rc=0
+  HTTP_HEADER=$_cw_acme_work_dir/http.header acme.sh "$@" || _cw_acme_rc=$?
+  if [ "$_cw_acme_rc" -ne 0 ]; then
+    _cw_acme_report_failure "$_cw_acme_rc"
     _cw_acme_cleanup
     return 2
   fi
   if [ ! -s "$_cw_acme_key_file" ] || [ ! -s "$_cw_acme_fullchain_file" ]; then
+    (_cw_err "acme.sh exited 0 without writing the key and fullchain") || true
     _cw_acme_cleanup
     return 2
   fi

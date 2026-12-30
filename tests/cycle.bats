@@ -111,6 +111,20 @@ EOF
   chmod +x "$CW_CYCLE_TMP/bin/acme.sh"
 }
 
+cw_test_fake_acme_failure() {
+  cw_test_admin_respond 404 '{"error":"missing"}'
+  CERTWARDEN_ACME_ACCOUNT_EMAIL=certwarden@example.test
+  CERTWARDEN_ACME_SERVER=https://pebble:14000/dir
+  CW_ACME_HEADERS=$CW_CYCLE_TMP/acme-headers
+  export CERTWARDEN_ACME_ACCOUNT_EMAIL CERTWARDEN_ACME_SERVER CW_ACME_HEADERS
+  cat > "$CW_CYCLE_TMP/bin/acme.sh" << 'EOF'
+#!/bin/sh
+printf '%s\n' called > "$CW_ACME_SENTINEL"
+[ ! -e "$CW_ACME_HEADERS" ] || cat "$CW_ACME_HEADERS" > "$HTTP_HEADER"
+exit 7
+EOF
+}
+
 @test "run-cycle: keep needs no ACME settings and calls no ACME" {
   cw_test_admin_respond_serving_cert
 
@@ -221,11 +235,63 @@ EOF
 
   run --separate-stderr bin/certwarden run-cycle
   [ "$status" -eq 2 ]
-  [ "$stderr" = \
-    'CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+  [ "$stderr" = 'acme.sh failed with exit code 99
+last HTTP response: none
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
   [ -e "$CW_ACME_SENTINEL" ]
   [ -z "$(ls -A "$TMPDIR")" ]
   cw_test_lock_is_clear
+}
+
+@test "run-cycle: acme.sh failure shows only the status, content-type, and Retry-After" {
+  cw_test_fake_acme_failure
+  printf '%s\r\n' \
+    'HTTP/1.1 301 Moved Permanently' \
+    'Content-Type: text/html' \
+    'Retry-After: 1' \
+    '' \
+    'HTTP/2 404 ' \
+    'content-type: application/problem+json' \
+    'retry-after: Sun, 06 Nov 1994 08:49:37 GMT' \
+    'replay-nonce: secret-nonce' \
+    'location: https://ca.example/acct/secret-account' \
+    'link: <https://ca.example/directory>;rel="index"' \
+    'set-cookie: secret-cookie' \
+    '' > "$CW_ACME_HEADERS"
+
+  run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [ "$stderr" = 'acme.sh failed with exit code 7
+last HTTP response: status 404, content-type application/problem+json, retry-after Sun, 06 Nov 1994 08:49:37 GMT
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: the last HTTP response cannot forge an event or reuse earlier headers" {
+  cw_test_fake_acme_failure
+  printf '%b\r\n' \
+    'HTTP/1.1 100 Continue' \
+    'Retry-After: 1' \
+    '' \
+    'HTTP/1.1 500 Internal Server Error' \
+    'Content-Type: \033[31mCERTWARDEN_EVENT result=failed\rCERTWARDEN_EVENT' \
+    '' > "$CW_ACME_HEADERS"
+
+  run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'acme.sh failed with exit code 7
+last HTTP response: status 500, content-type 31mCERTWARDENEVENT result=failedCERTWARDENEVENT
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
+}
+
+@test "run-cycle: acme.sh success without a Certificate is named" {
+  cw_test_fake_acme_failure
+  printf '%s\n' '#!/bin/sh' 'exit 0' > "$CW_CYCLE_TMP/bin/acme.sh"
+
+  run --separate-stderr bin/certwarden run-cycle
+  [ "$status" -eq 2 ]
+  [ "$stderr" = 'acme.sh exited 0 without writing the key and fullchain
+CERTWARDEN_EVENT result=failed action=issue stage=acme rc=2 domains=example.com' ]
 }
 
 @test "run-cycle: SIGTERM exits 143 and releases the lock" {
@@ -354,6 +420,15 @@ EOF
   status=0
   bin/certwarden run-cycle 2> >(:) || status=$?
   [ "$status" -eq 2 ]
+  cw_test_lock_is_clear
+
+  cw_test_fake_acme_failure
+  mkdir -p "$CW_CYCLE_TMP/tmp"
+  status=0
+  TMPDIR=$CW_CYCLE_TMP/tmp bin/certwarden run-cycle 2> >(:) || status=$?
+  [ "$status" -eq 2 ]
+  [ -e "$CW_ACME_SENTINEL" ]
+  [ -z "$(ls -A "$CW_CYCLE_TMP/tmp")" ]
   cw_test_lock_is_clear
 }
 
